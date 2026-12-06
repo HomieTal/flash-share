@@ -1,0 +1,84 @@
+{
+  "@@info": [
+    "Here are translations that exist in secondary locales but not in <en>.",
+    "[--full enabled] Furthermore, translations not used in 'lib/' according to the 't.<path>' pattern are written into <en>."
+  ],
+  "en": {
+    "general": {
+      "online": "Online",
+      "save": "Save"
+    },
+    "receiveTab": {
+      "quickSave": {
+        "off": "@:general.off",
+        "favorites": "Favorites",
+        "on": "@:general.on"
+      }
+    },
+    "sendTab": {
+      "thisDevice": "This Device"
+    },
+    "dialogs": {
+      "messageInput": {
+        "multiline": "Multiline"
+      }
+    }
+  },
+  "ar": {},
+  "az": {},
+  "be": {},
+  "bg": {},
+  "bn": {},
+  "ca": {},
+  "cs": {},
+  "da": {},
+  "de": {},
+  "el": {},
+  "et": {},
+  "eu": {},
+  "fa": {},
+  "fi": {},
+  "fr": {},
+  "ga": {},
+  "gl": {},
+  "gu": {},
+  "he": {},
+  "hi": {},
+  "hu": {},
+  "hy": {},
+  "id": {},
+  "it": {},
+  "ja": {},
+  "km": {},
+  "ko": {},
+  "ky": {},
+  "lo": {},
+  "ml": {},
+  "mn": {},
+  "ms": {},
+  "ne": {},
+  "nl": {},
+  "pl": {},
+  "ro": {},
+  "ru": {},
+  "si": {},
+  "sk": {},
+  "sl": {},
+  "sv": {},
+  "ta": {},
+  "th": {},
+  "tr": {},
+  "uk": {},
+  "ur": {},
+  "uz": {},
+  "vi": {},
+  "en-IN": {},
+  "es-ES": {},
+  "fil-PH": {},
+  "pt-BR": {},
+  "pt-PT": {},
+  "sr-Cyrl": {},
+  "zh-CN": {},
+  "zh-HK": {},
+  "zh-TW": {}
+}

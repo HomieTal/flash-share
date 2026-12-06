@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=FlashShare
+Exec=flash_share_app
+Icon=flash_share
+Type=Application
+Terminal=false
+Categories=Utility;
+Comment=
+StartupWMClass=org.flashshare.flash_share_app

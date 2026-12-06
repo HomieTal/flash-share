@@ -1,0 +1,51 @@
+display_name: Flash Share
+package_name: flash_share
+maintainer:
+  name: Tienisto
+  email: dev.tien.donam@gmail.com
+co_authors:
+  - name: TheGB0077
+    email: gb.lima.dev@gmail.com
+priority: optional
+section: x11
+installed_size: 30600
+essential: false
+icon: assets/img/logo-512.png
+
+pre_dependencies:
+  - libc6 (>= 2.34)
+
+dependencies:
+  # The app links libayatana-appindicator3.so.1 (built against
+  # libayatana-appindicator3-dev). Canonical's libappindicator3-1 is a
+  # different library: offered as an alternative, apt picks it on systems
+  # without Ayatana and the app fails to start.
+  - libayatana-appindicator3-1
+  - libayatana-ido3-0.4-0
+  - libegl1
+  - libgles2
+  - xdg-user-dirs
+
+postinstall_scripts:
+  - echo "Installed Flash Share successfully"
+postuninstall_scripts:
+  - if [ "$1" = "remove" ]; then echo "Sorry to see you go :("; fi
+
+keywords:
+  - Sharing
+  - LAN
+  - Files
+
+generic_name: An open source cross-platform alternative to AirDrop
+
+categories:
+  - GTK
+  - FileTransfer
+  - Utility
+
+startup_notify: true
+
+# Must match the GTK application id set in linux/CMakeLists.txt, otherwise the
+# desktop environment cannot map the running window back to this desktop entry.
+# https://github.com/flash_share/flash_share/pull/3355
+startup_wm_class: org.flashshare.flash_share_app

@@ -1,0 +1,31 @@
+.idea
+
+# Pub workspace resolution output
+/.dart_tool/
+
+# Rust workspace build output
+/target/
+
+# Linux AppImage
+/app/AppDir
+/app/appimage-build
+
+.refena_inspector/
+
+/secrets
+
+# FVM Version Cache
+.fvm/
+
+# macOS
+.DS_Store
+
+# Generated at build time by makepri (see support/scripts/compile_windows_msix_helper.ps1)
+/support/build/msix/content/resources.pri
+
+# Local APK signing key — never publish (CI reads its keystore from a repo secret)
+/support/keystore/
+
+# Benchmark run artifacts (scripts are tracked, logs/screenshots are not)
+/support/bench/*.log
+/support/bench/*.png
