@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
             download: false,
         },
         files,
+        chunk_engine: None,
     };
 
     let client = LsHttpClientV2::try_new_without_cert()?;

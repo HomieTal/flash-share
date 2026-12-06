@@ -102,6 +102,8 @@ impl From<PrepareUploadRequestDto> for PrepareUploadRequestDtoV2 {
         PrepareUploadRequestDtoV2 {
             info: v3.info.into(),
             files: v3.files,
+            // The v1 DTO predates chunking; v1 peers always stream whole files.
+            chunk_engine: None,
         }
     }
 }

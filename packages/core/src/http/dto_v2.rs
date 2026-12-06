@@ -94,6 +94,11 @@ pub struct PrepareUploadRequestDtoV2 {
 
     /// Map of file ID to file metadata.
     pub files: HashMap<String, FileDto>,
+
+    /// Optional chunk engine offer. Absent for peers that predate chunking,
+    /// which then continue with the classic whole-file upload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_engine: Option<crate::http::dto_chunk::ChunkEngineOfferDtoV2>,
 }
 
 /// Prepare upload response DTO for v2.2 protocol.
@@ -108,6 +113,11 @@ pub struct PrepareUploadResponseDtoV2 {
     /// Map of file ID to file token.
     /// Only contains files that were accepted by the receiver.
     pub files: HashMap<String, String>,
+
+    /// Chunk engine acceptance. `None` when the offer was absent or rejected —
+    /// the sender must then fall back to whole-file upload for this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_engine: Option<crate::http::dto_chunk::ChunkEngineAcceptDtoV2>,
 }
 
 pub struct PrepareUploadResultV2 {
@@ -248,6 +258,7 @@ mod tests {
                     metadata: None,
                 },
             )]),
+            chunk_engine: None,
         };
 
         let json = serde_json::to_string(&request).unwrap();

@@ -681,6 +681,27 @@ async fn handle_request_inner(mut req: Request<Incoming>) -> Result<Response<Box
 
             v2::upload(req, state, client_info).await
         }
+        (&Method::POST, "/api/flash_share/v2/upload/manifest") => {
+            if !v2_enabled {
+                return Err(AppError::Status(StatusCode::NOT_FOUND));
+            }
+
+            v2::upload_manifest(req, state, client_info).await
+        }
+        (&Method::POST, "/api/flash_share/v2/upload/chunk") => {
+            if !v2_enabled {
+                return Err(AppError::Status(StatusCode::NOT_FOUND));
+            }
+
+            v2::upload_chunk(req, state, client_info).await
+        }
+        (&Method::POST, "/api/flash_share/v2/upload/complete") => {
+            if !v2_enabled {
+                return Err(AppError::Status(StatusCode::NOT_FOUND));
+            }
+
+            v2::upload_complete(req, state, client_info).await
+        }
         (&Method::POST, "/api/flash_share/v2/cancel") => {
             if !v2_enabled {
                 return Err(AppError::Status(StatusCode::NOT_FOUND));

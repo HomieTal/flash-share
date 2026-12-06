@@ -1,3 +1,4 @@
+use crate::http::server::common::chunk_receive::ChunkReceiveV2;
 use crate::http::server::PeerIp;
 use crate::model::transfer::FileDto;
 use std::collections::HashMap;
@@ -35,6 +36,21 @@ pub(crate) struct UploadSessionV2 {
 
     /// The accepted files, mapped by file ID.
     pub(crate) files: HashMap<String, SessionFileV2>,
+
+    /// Chunk engine parameters accepted for this session.
+    ///
+    /// `None` means the session runs the classic whole-file upload: the peer
+    /// did not offer chunking, or the offer was rejected (see
+    /// `negotiate_chunk_engine`).
+    pub(crate) chunk_engine: Option<crate::http::dto_chunk::ChunkEngineAcceptDtoV2>,
+
+    /// Receive state of files being transferred with the chunk engine,
+    /// keyed by file ID.
+    ///
+    /// An entry appears when a manifest is accepted (and disappears when the
+    /// file is finalized, the manifest is replaced, or the session ends —
+    /// dropping it also removes an unpublished temp file).
+    pub(crate) chunk_files: HashMap<String, ChunkReceiveV2>,
 }
 
 impl UploadSessionV2 {

@@ -124,6 +124,7 @@ async fn send_inner(
     let payload = PrepareUploadRequestDtoV2 {
         info: identity.register_dto(),
         files: files.clone(),
+        chunk_engine: None,
     };
     let prepared = client
         .prepare_upload(
@@ -422,6 +423,7 @@ mod tests {
                 download: false,
             },
             files: HashMap::new(),
+            chunk_engine: None,
         };
         LsHttpClientV2::try_new_without_cert()
             .unwrap()

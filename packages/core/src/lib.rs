@@ -1,5 +1,6 @@
 #[cfg(feature = "crypto")]
 pub mod crypto;
+pub mod chunk;
 #[cfg(feature = "discovery")]
 pub mod discovery;
 #[cfg(feature = "http")]
