@@ -25,7 +25,3 @@
 
 # Local APK signing key — never publish (CI reads its keystore from a repo secret)
 /support/keystore/
-
-# Benchmark run artifacts (scripts are tracked, logs/screenshots are not)
-/support/bench/*.log
-/support/bench/*.png
