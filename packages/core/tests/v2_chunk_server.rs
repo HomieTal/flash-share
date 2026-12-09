@@ -1750,6 +1750,7 @@ async fn sender_engine_sends_a_file_end_to_end() {
             path: source.clone(),
             file: file_dto("file-a", LEN),
             progress: Some((progress.clone(), 0)),
+            retries: None,
         },
         ChunkSendOptions {
             chunk_size: CHUNK,
@@ -1824,6 +1825,7 @@ async fn idle_worker_slots_retire_when_the_pool_completes() {
                 path: source.clone(),
                 file: file_dto("file-a", LEN),
                 progress: None,
+                retries: None,
             },
             ChunkSendOptions {
                 chunk_size: CHUNK,
@@ -1835,6 +1837,165 @@ async fn idle_worker_slots_retire_when_the_pool_completes() {
     .await
     .expect("the pool must join its idle workers and finish");
     assert_eq!(outcome, ChunkSendOutcome::Completed);
+
+    let published = tokio::fs::read(server.save_dir.join("file-a")).await.unwrap();
+    assert_eq!(published, patterned_bytes(0, LEN), "byte-for-byte delivery");
+    assert_no_temp_files(&server.save_dir);
+
+    tokio::fs::remove_dir_all(&source_dir).await.ok();
+}
+
+/// Stage 5 end to end: a chunk request severed mid-flight is retried
+/// automatically and the transfer still completes — no whole-file restart,
+/// no manual resume. A TCP proxy sits in front of the receiver, scans the
+/// client-bound bytes for the first chunk-upload request and drops that
+/// connection without relaying it (the Wi-Fi blip / Windows RST case);
+/// every request after it is relayed unchanged. The sender must recover
+/// the chunk on its own, count the retry, and deliver the file intact.
+#[tokio::test]
+async fn severed_chunk_request_is_retried_and_the_transfer_completes() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const LEN: u64 = 512 * 1024;
+    const CHUNK: u64 = 128 * 1024; // 4 chunks, sent sequentially (max_workers 1)
+    // The exact request line reqwest sends for a chunk upload (the query
+    // string always follows the path, hence the trailing '?').
+    const CHUNK_POST_HEAD: &[u8] = b"POST /api/flash_share/v2/upload/chunk?";
+
+    let server = start_server(false).await;
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+
+    let source_dir = std::env::temp_dir().join(format!("flash-share-src-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&source_dir).await.unwrap();
+    let source = source_dir.join("source.bin");
+    tokio::fs::write(&source, patterned_bytes(0, LEN))
+        .await
+        .unwrap();
+
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto("file-a", LEN)],
+        Some(CHUNK),
+    )
+    .await;
+    let token = prepared.files["file-a"].clone();
+
+    // --- the severing proxy ---------------------------------------------
+    // Counts the connections it cut; connection-scoped clones share it.
+    let severed = Arc::new(AtomicU64::new(0));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let proxy_port = listener.local_addr().unwrap().port();
+    {
+        let upstream_port = server.port;
+        let severed = severed.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((inbound, _)) = listener.accept().await else {
+                    break;
+                };
+                let severed = severed.clone();
+                tokio::spawn(async move {
+                    // Relay this connection in both directions, scanning the
+                    // client-bound bytes for the first chunk-upload request.
+                    // Keep-alive may place it mid-connection, so detection is
+                    // content-based, not head-based. When it appears, the
+                    // whole connection is dropped without relaying it: the
+                    // sender sees a severed request exactly like a real
+                    // network cut. Afterwards the flag stays set and every
+                    // later request (including the retry) is relayed whole.
+                    let upstream = match TcpStream::connect(("127.0.0.1", upstream_port)).await {
+                        Ok(sock) => sock,
+                        Err(_) => return,
+                    };
+                    let (mut ir, mut iw) = inbound.into_split();
+                    let (mut ur, mut uw) = upstream.into_split();
+                    // Rolling tail so a request head split across reads is
+                    // still recognised.
+                    let mut window: Vec<u8> = Vec::new();
+                    let mut cbuf = [0u8; 16 * 1024];
+                    let mut rbuf = [0u8; 16 * 1024];
+                    loop {
+                        tokio::select! {
+                            read = ir.read(&mut cbuf) => {
+                                let Ok(n) = read else { break; };
+                                if n == 0 { break; }
+                                if severed.load(Ordering::SeqCst) == 0 {
+                                    window.extend_from_slice(&cbuf[..n]);
+                                    if window
+                                        .windows(CHUNK_POST_HEAD.len())
+                                        .any(|w| w == CHUNK_POST_HEAD)
+                                        && severed.fetch_add(1, Ordering::SeqCst) == 0
+                                    {
+                                        // Cut: drop both sockets without
+                                        // relaying a single byte of it.
+                                        return;
+                                    }
+                                    let keep = CHUNK_POST_HEAD.len() - 1;
+                                    if window.len() > keep {
+                                        window.drain(..window.len() - keep);
+                                    }
+                                }
+                                if uw.write_all(&cbuf[..n]).await.is_err() {
+                                    break;
+                                }
+                            }
+                            read = ur.read(&mut rbuf) => {
+                                let Ok(n) = read else { break; };
+                                if n == 0 { break; }
+                                if iw.write_all(&rbuf[..n]).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let _ = iw.shutdown().await;
+                    let _ = uw.shutdown().await;
+                });
+            }
+        });
+    }
+
+    // --- the transfer ----------------------------------------------------
+    let retries = Arc::new(AtomicU64::new(0));
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(60),
+        send_file_chunked(
+            &client,
+            ChunkSendRequest {
+                protocol: ProtocolType::Http,
+                host: "127.0.0.1".to_string(),
+                port: proxy_port,
+                public_key: None,
+                session_id: prepared.session_id.clone(),
+                file_id: "file-a".to_string(),
+                token,
+                path: source.clone(),
+                file: file_dto("file-a", LEN),
+                progress: None,
+                retries: Some(retries.clone()),
+            },
+            ChunkSendOptions {
+                chunk_size: CHUNK,
+                max_workers: 1,
+                ..ChunkSendOptions::default()
+            },
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("the transfer must finish despite the severed chunk request");
+    assert_eq!(outcome, ChunkSendOutcome::Completed);
+
+    assert!(
+        severed.load(Ordering::SeqCst) >= 1,
+        "the proxy never cut a chunk request — the test proves nothing"
+    );
+    assert!(
+        retries.load(Ordering::SeqCst) >= 1,
+        "the severed chunk was not retried"
+    );
 
     let published = tokio::fs::read(server.save_dir.join("file-a")).await.unwrap();
     assert_eq!(published, patterned_bytes(0, LEN), "byte-for-byte delivery");
@@ -1882,6 +2043,7 @@ async fn sender_engine_falls_back_when_the_manifest_is_rejected() {
             path: source.clone(),
             file: file_dto("file-a", LEN),
             progress: None,
+            retries: None,
         },
         ChunkSendOptions {
             chunk_size: MIN_CHUNK_SIZE,
@@ -1958,6 +2120,7 @@ async fn sender_engine_refuses_a_mismatched_chunk_size() {
             path: source.clone(),
             file: file_dto("file-a", LEN),
             progress: None,
+            retries: None,
         },
         ChunkSendOptions {
             chunk_size: 4 * 1024 * 1024,

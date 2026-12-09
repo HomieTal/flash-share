@@ -258,6 +258,7 @@ async fn send_inner(
             let FileSource::Path(path) = &source else {
                 unreachable!("matched above")
             };
+            let file_retries = Arc::new(AtomicU64::new(0));
             let request = ChunkSendRequest {
                 protocol: protocol.clone(),
                 host: http.host.clone(),
@@ -269,15 +270,25 @@ async fn send_inner(
                 path: path.clone(),
                 file: file.clone(),
                 progress: Some((progress.clone(), sent_bytes)),
+                retries: Some(file_retries.clone()),
             };
-            match send_file_chunked(
+            let outcome = send_file_chunked(
                 &client,
                 request,
                 ChunkSendOptions::default(),
                 cancel.token.clone(),
             )
-            .await
-            {
+            .await;
+            let retried = file_retries.swap(0, Ordering::Relaxed);
+            if retried > 0 {
+                log(format!(
+                    "{alias}: {} needed {retried} chunk retr{} after transient failures",
+                    file.file_name,
+                    if retried == 1 { "y" } else { "ies" }
+                ))
+                .await;
+            }
+            match outcome {
                 ChunkSendOutcome::Completed => {
                     sent_files += 1;
                     sent_bytes += file.size;

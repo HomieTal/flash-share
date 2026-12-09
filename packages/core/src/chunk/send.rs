@@ -95,6 +95,10 @@ pub struct ChunkSendRequest {
     /// Cumulative progress cell (all files of the session) plus the byte
     /// offset this file starts at. Updated as chunks verify.
     pub progress: Option<(Arc<AtomicU64>, u64)>,
+    /// Retry counter for this file: incremented once per scheduled
+    /// per-chunk retry, so a UI can show "retrying" without parsing logs.
+    /// Exhausted budgets are *not* counted here — they end the transfer.
+    pub retries: Option<Arc<AtomicU64>>,
 }
 
 /// Result of [`send_file_chunked`].
@@ -194,6 +198,9 @@ struct PoolShared {
     abort_reason: Mutex<String>,
     /// Verified bytes of this file so far (includes resume head start).
     verified_bytes: AtomicU64,
+    /// Mirrors `ChunkSendRequest::retries`: bumped on every retry the
+    /// scheduler schedules, so workers can surface it without the request.
+    retries: Option<Arc<AtomicU64>>,
 }
 
 enum WorkerExit {
@@ -280,6 +287,7 @@ pub async fn send_file_chunked(
             aborted: AtomicBool::new(false),
             abort_reason: Mutex::new(String::new()),
             verified_bytes: AtomicU64::new(resume_bytes),
+            retries: request.retries.clone(),
         });
         report_progress(&request.progress, resume_bytes);
 
@@ -555,17 +563,32 @@ async fn pool_exit(shared: &Arc<PoolShared>) -> Option<WorkerExit> {
 
 /// Records a failed chunk attempt; aborts the pool when its budget is spent.
 async fn fail_chunk(shared: &Arc<PoolShared>, index: u32, reason: String) {
-    let outcome = {
+    let (outcome, attempt) = {
         let mut scheduler = shared.scheduler.lock().await;
-        scheduler.mark_failed(index, reason.clone())
+        let outcome = scheduler.mark_failed(index, reason.clone());
+        let attempt = scheduler
+            .state(index)
+            .map(|state| state.retries)
+            .unwrap_or_default();
+        (outcome, attempt)
     };
 
     match outcome {
-        Ok(FailureOutcome::RetryScheduled { .. }) => {
+        Ok(FailureOutcome::RetryScheduled { delay }) => {
             shared.adaptive.lock().unwrap().on_failure();
+            if let Some(cell) = &shared.retries {
+                cell.fetch_add(1, Ordering::Relaxed);
+            }
+            tracing::warn!(
+                chunk = index,
+                attempt,
+                delay_ms = delay.as_millis() as u64,
+                "Chunk {index} failed (attempt {attempt}); retrying in {delay:?}: {reason}"
+            );
         }
         Ok(FailureOutcome::Exhausted) => {
             shared.adaptive.lock().unwrap().on_failure();
+            tracing::warn!(chunk = index, attempt, "Chunk {index} exhausted its retry budget: {reason}");
             abort(
                 shared,
                 format!("Chunk {index} exhausted its retry budget: {reason}"),
