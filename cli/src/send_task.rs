@@ -5,9 +5,14 @@ use crate::ui::Category;
 use crate::util;
 use bytes::Bytes;
 use futures_util::StreamExt;
+use flash_share::chunk::send::{
+    send_file_chunked, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest,
+};
+use flash_share::chunk::DEFAULT_CHUNK_SIZE;
 use flash_share::discovery::StatefulDevice;
 use flash_share::http::client::ClientError;
 use flash_share::http::client::v2::LsHttpClientV2;
+use flash_share::http::dto_chunk::{ChunkEngineOfferDtoV2, CHUNK_ENGINE_VERSION};
 use flash_share::http::dto_v2::PrepareUploadRequestDtoV2;
 use flash_share::model::discovery::ProtocolType;
 use flash_share::model::transfer::{FileContent, FileDto};
@@ -121,10 +126,22 @@ async fn send_inner(
 
     let offered = files.len();
     let is_message = offered == 1 && files.values().all(|file| file.preview.is_some());
+    // Offer the chunk engine for real transfers (messages are one small
+    // request; they gain nothing from chunking). The receiver answers
+    // `chunk_engine: Some(...)` only when it accepts the engine, and the
+    // upload loop below then prefers it per path-backed file.
+    let chunk_engine = if is_message {
+        None
+    } else {
+        Some(ChunkEngineOfferDtoV2 {
+            version: CHUNK_ENGINE_VERSION,
+            chunk_size: DEFAULT_CHUNK_SIZE,
+        })
+    };
     let payload = PrepareUploadRequestDtoV2 {
         info: identity.register_dto(),
         files: files.clone(),
-        chunk_engine: None,
+        chunk_engine,
     };
     let prepared = client
         .prepare_upload(
@@ -228,14 +245,97 @@ async fn send_inner(
     for file_id in file_ids {
         let token = &response.files[file_id];
         let file = &files[file_id];
-        let content = match sources.remove(file_id.as_str()) {
-            Some(FileSource::Path(path)) => FileContent::Path(path),
-            Some(FileSource::Bytes(bytes)) => {
+        let source = match sources.remove(file_id.as_str()) {
+            Some(source) => source,
+            None => unreachable!("every offered file has a source"),
+        };
+
+        // Chunk engine first: negotiated session + a seekable source. The
+        // engine owns progress and retries for this file; a rejection
+        // (stream target, validation) falls through to the classic upload,
+        // so no transfer is ever lost to the newer path.
+        if response.chunk_engine.is_some() && matches!(source, FileSource::Path(_)) {
+            let FileSource::Path(path) = &source else {
+                unreachable!("matched above")
+            };
+            let request = ChunkSendRequest {
+                protocol: protocol.clone(),
+                host: http.host.clone(),
+                port: http.port,
+                public_key: None,
+                session_id: response.session_id.clone(),
+                file_id: file_id.clone(),
+                token: token.clone(),
+                path: path.clone(),
+                file: file.clone(),
+                progress: Some((progress.clone(), sent_bytes)),
+            };
+            match send_file_chunked(
+                &client,
+                request,
+                ChunkSendOptions::default(),
+                cancel.token.clone(),
+            )
+            .await
+            {
+                ChunkSendOutcome::Completed => {
+                    sent_files += 1;
+                    sent_bytes += file.size;
+                    progress.store(sent_bytes, Ordering::Relaxed);
+                    continue;
+                }
+                ChunkSendOutcome::Rejected(reason) => {
+                    log(format!(
+                        "{alias}: Chunked transfer unavailable for {} ({reason}); sending it whole",
+                        file.file_name
+                    ))
+                    .await;
+                }
+                ChunkSendOutcome::Cancelled => {
+                    if cancel.by_peer.load(Ordering::Relaxed) {
+                        log(format!(
+                            "{alias}: Cancelled by receiver ({sent_files} file(s) sent)"
+                        ))
+                        .await;
+                    } else {
+                        let _ = client
+                            .cancel(
+                                protocol.clone(),
+                                &http.host,
+                                http.port,
+                                &response.session_id,
+                            )
+                            .await;
+                        log(format!("{alias}: Cancelled ({sent_files} file(s) sent)")).await;
+                    }
+                    return false;
+                }
+                ChunkSendOutcome::Failed(reason) => {
+                    log(format!(
+                        "{alias}: Failed to upload {}: {reason}",
+                        file.file_name
+                    ))
+                    .await;
+                    let _ = client
+                        .cancel(
+                            protocol.clone(),
+                            &http.host,
+                            http.port,
+                            &response.session_id,
+                        )
+                        .await;
+                    return false;
+                }
+            }
+        }
+
+        let content = match source {
+            FileSource::Path(path) => FileContent::Path(path),
+            FileSource::Bytes(bytes) => {
                 let (tx, rx) = mpsc::channel(1);
                 let _ = tx.try_send(bytes);
                 FileContent::Stream(rx)
             }
-            None => unreachable!("every offered file has a source"),
         };
 
         let body = {

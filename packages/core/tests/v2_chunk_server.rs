@@ -4,6 +4,9 @@
 //! session, final whole-file verification, retry bounds and the fallback
 //! to the classic whole-file upload.
 
+use flash_share::chunk::send::{
+    send_file_chunked, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest,
+};
 use flash_share::chunk::{ChunkManifest, FileIdentity, MIN_CHUNK_SIZE};
 use flash_share::http::client::LsHttpClientV2;
 use flash_share::http::dto_chunk::{ChunkEngineOfferDtoV2, CHUNK_ENGINE_VERSION, ManifestRequestDtoV2};
@@ -23,6 +26,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -272,6 +276,19 @@ async fn prepare(
         .expect("prepare-upload response body missing")
 }
 
+/// Raw HTTP client for the endpoint tests.
+///
+/// Connection pooling is disabled on purpose: these tests verify server
+/// behavior, and a request must never ride a keep-alive connection the
+/// server may have just retired (that race is transport behavior which the
+/// product client absorbs through per-chunk retries).
+fn raw_http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .build()
+        .expect("test HTTP client")
+}
+
 fn query(session_id: &str, file_id: &str, token: &str) -> String {
     format!("sessionId={session_id}&fileId={file_id}&token={token}")
 }
@@ -471,7 +488,7 @@ async fn wait_for_received(server: &ChunkTestServer, file_id: &str) -> Vec<u8> {
 #[tokio::test]
 async fn chunked_roundtrip_in_order() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -554,7 +571,7 @@ async fn chunked_roundtrip_in_order() {
 #[tokio::test]
 async fn chunked_out_of_order_and_duplicates() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -644,7 +661,7 @@ async fn chunked_out_of_order_and_duplicates() {
 #[tokio::test]
 async fn corrupt_chunk_is_rejected_then_retried() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -742,7 +759,7 @@ async fn corrupt_chunk_is_rejected_then_retried() {
 #[tokio::test]
 async fn chunk_requests_validated_against_the_manifest() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -838,7 +855,7 @@ async fn chunk_requests_validated_against_the_manifest() {
 #[tokio::test]
 async fn complete_requires_every_chunk() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -922,7 +939,7 @@ async fn complete_requires_every_chunk() {
 #[tokio::test]
 async fn mismatched_manifests_are_rejected() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -1071,7 +1088,7 @@ async fn mismatched_manifests_are_rejected() {
 #[tokio::test]
 async fn manifest_without_negotiated_engine_is_refused() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -1147,7 +1164,7 @@ async fn manifest_without_negotiated_engine_is_refused() {
 #[tokio::test]
 async fn remanifest_reports_resume_state() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -1247,7 +1264,7 @@ async fn remanifest_reports_resume_state() {
 #[tokio::test]
 async fn stream_target_falls_back_to_whole_file_upload() {
     let server = start_server(true).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 100_000u64;
@@ -1313,7 +1330,7 @@ async fn stream_target_falls_back_to_whole_file_upload() {
 #[tokio::test]
 async fn final_verification_failure_is_retried_then_bounded() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -1409,7 +1426,7 @@ async fn final_verification_failure_is_retried_then_bounded() {
 #[tokio::test]
 async fn wrong_token_is_refused() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -1469,7 +1486,7 @@ async fn wrong_token_is_refused() {
 #[tokio::test]
 async fn cancel_mid_transfer_removes_the_temp_file() {
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let len = 150_000u64;
@@ -1559,7 +1576,7 @@ async fn parallel_chunk_upload_100_mb() {
     const WORKERS: usize = 4;
 
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let prepared = prepare(
@@ -1632,7 +1649,7 @@ async fn parallel_chunk_upload_1_gb() {
     const WORKERS: usize = 4;
 
     let server = start_server(false).await;
-    let http = reqwest::Client::new();
+    let http = raw_http();
     let client = LsHttpClientV2::try_new_without_cert().unwrap();
 
     let prepared = prepare(&client, &server, &[file_dto("file-a", LEN)], Some(CHUNK_SIZE)).await;
@@ -1685,4 +1702,278 @@ async fn parallel_chunk_upload_1_gb() {
     );
     assert_eq!(stream_hash(&published).await, manifest.file_checksum);
     assert_no_temp_files(&server.save_dir);
+}
+
+/// The sender engine end to end: real source file on disk → manifest →
+/// adaptive worker pool → final verification → published file, with the
+/// session's progress cell and a clean session finish.
+#[tokio::test]
+async fn sender_engine_sends_a_file_end_to_end() {
+    const LEN: u64 = 9 * 1024 * 1024;
+    const CHUNK: u64 = 4 * 1024 * 1024;
+
+    let server = start_server(false).await;
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+
+    let source_dir = std::env::temp_dir().join(format!("flash-share-src-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&source_dir).await.unwrap();
+    let source = source_dir.join("source.bin");
+    tokio::fs::write(&source, patterned_bytes(0, LEN))
+        .await
+        .unwrap();
+
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto("file-a", LEN)],
+        Some(CHUNK),
+    )
+    .await;
+    assert_eq!(
+        prepared.chunk_engine.as_ref().map(|engine| engine.chunk_size),
+        Some(CHUNK),
+        "the offer must be accepted for the engine to run"
+    );
+    let token = prepared.files["file-a"].clone();
+
+    let progress = Arc::new(AtomicU64::new(0));
+    let outcome = send_file_chunked(
+        &client,
+        ChunkSendRequest {
+            protocol: ProtocolType::Http,
+            host: "127.0.0.1".to_string(),
+            port: server.port,
+            public_key: None,
+            session_id: prepared.session_id.clone(),
+            file_id: "file-a".to_string(),
+            token,
+            path: source.clone(),
+            file: file_dto("file-a", LEN),
+            progress: Some((progress.clone(), 0)),
+        },
+        ChunkSendOptions {
+            chunk_size: CHUNK,
+            ..ChunkSendOptions::default()
+        },
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(outcome, ChunkSendOutcome::Completed);
+
+    let published = tokio::fs::read(server.save_dir.join("file-a")).await.unwrap();
+    assert_eq!(published, patterned_bytes(0, LEN), "byte-for-byte delivery");
+    assert_no_temp_files(&server.save_dir);
+    assert_eq!(
+        progress.load(Ordering::Relaxed),
+        LEN,
+        "progress must reach the file size"
+    );
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let session_ends = server.session_ends.lock().await;
+    assert_eq!(
+        *session_ends,
+        vec![(prepared.session_id.clone(), SessionEndReasonV2::Finished)]
+    );
+
+    drop(session_ends);
+    tokio::fs::remove_dir_all(&source_dir).await.ok();
+}
+
+/// Idle worker slots above the adaptive limit must still retire when the
+/// file completes. With a single chunk the pool only ever probes two
+/// workers, so slots 2 and 3 stay above the limit — if they waited only
+/// for growth, `run_pool` could never join them and the send would hang
+/// after every chunk was verified.
+#[tokio::test]
+async fn idle_worker_slots_retire_when_the_pool_completes() {
+    const LEN: u64 = 128 * 1024;
+    const CHUNK: u64 = 128 * 1024; // exactly one chunk: the limit stays at 2
+
+    let server = start_server(false).await;
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+
+    let source_dir = std::env::temp_dir().join(format!("flash-share-src-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&source_dir).await.unwrap();
+    let source = source_dir.join("source.bin");
+    tokio::fs::write(&source, patterned_bytes(0, LEN))
+        .await
+        .unwrap();
+
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto("file-a", LEN)],
+        Some(CHUNK),
+    )
+    .await;
+    let token = prepared.files["file-a"].clone();
+
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(30),
+        send_file_chunked(
+            &client,
+            ChunkSendRequest {
+                protocol: ProtocolType::Http,
+                host: "127.0.0.1".to_string(),
+                port: server.port,
+                public_key: None,
+                session_id: prepared.session_id.clone(),
+                file_id: "file-a".to_string(),
+                token,
+                path: source.clone(),
+                file: file_dto("file-a", LEN),
+                progress: None,
+            },
+            ChunkSendOptions {
+                chunk_size: CHUNK,
+                ..ChunkSendOptions::default()
+            },
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("the pool must join its idle workers and finish");
+    assert_eq!(outcome, ChunkSendOutcome::Completed);
+
+    let published = tokio::fs::read(server.save_dir.join("file-a")).await.unwrap();
+    assert_eq!(published, patterned_bytes(0, LEN), "byte-for-byte delivery");
+    assert_no_temp_files(&server.save_dir);
+
+    tokio::fs::remove_dir_all(&source_dir).await.ok();
+}
+
+/// When the receiver answers the manifest with `accepted = false` (here:
+/// the application chose a stream target), the engine reports `Rejected`
+/// and the caller's classic whole-file upload still delivers the file.
+#[tokio::test]
+async fn sender_engine_falls_back_when_the_manifest_is_rejected() {
+    const LEN: u64 = 100_000;
+
+    let server = start_server(true).await; // stream target → rejection
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+
+    let source_dir = std::env::temp_dir().join(format!("flash-share-src-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&source_dir).await.unwrap();
+    let source = source_dir.join("source.bin");
+    tokio::fs::write(&source, patterned_bytes(0, LEN))
+        .await
+        .unwrap();
+
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto("file-a", LEN)],
+        Some(MIN_CHUNK_SIZE),
+    )
+    .await;
+    let token = prepared.files["file-a"].clone();
+
+    let outcome = send_file_chunked(
+        &client,
+        ChunkSendRequest {
+            protocol: ProtocolType::Http,
+            host: "127.0.0.1".to_string(),
+            port: server.port,
+            public_key: None,
+            session_id: prepared.session_id.clone(),
+            file_id: "file-a".to_string(),
+            token: token.clone(),
+            path: source.clone(),
+            file: file_dto("file-a", LEN),
+            progress: None,
+        },
+        ChunkSendOptions {
+            chunk_size: MIN_CHUNK_SIZE,
+            ..ChunkSendOptions::default()
+        },
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(
+        matches!(outcome, ChunkSendOutcome::Rejected(_)),
+        "a stream target must be reported as a fallback, got {outcome:?}"
+    );
+
+    // The classic path takes over and the transfer is not lost.
+    let result = client
+        .upload(
+            ProtocolType::Http,
+            "127.0.0.1",
+            server.port,
+            None,
+            &prepared.session_id,
+            "file-a",
+            &token,
+            reqwest::Body::from(patterned_bytes(0, LEN)),
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(result.is_ok(), "fallback upload failed: {result:?}");
+    let received = wait_for_received(&server, "file-a").await;
+    assert_eq!(received, patterned_bytes(0, LEN));
+    assert_no_temp_files(&server.save_dir);
+
+    tokio::fs::remove_dir_all(&source_dir).await.ok();
+}
+
+/// A manifest built with a chunk size other than the negotiated one is
+/// refused (`Rejected`), so the engine can never smuggle in parameters the
+/// receiver did not agree to.
+#[tokio::test]
+async fn sender_engine_refuses_a_mismatched_chunk_size() {
+    const LEN: u64 = 150_000;
+
+    let server = start_server(false).await;
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+
+    let source_dir = std::env::temp_dir().join(format!("flash-share-src-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&source_dir).await.unwrap();
+    let source = source_dir.join("source.bin");
+    tokio::fs::write(&source, patterned_bytes(0, LEN))
+        .await
+        .unwrap();
+
+    // Negotiated 64 KiB…
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto("file-a", LEN)],
+        Some(MIN_CHUNK_SIZE),
+    )
+    .await;
+    let token = prepared.files["file-a"].clone();
+
+    // …but the sender insists on 4 MiB: the receiver must refuse it.
+    let outcome = send_file_chunked(
+        &client,
+        ChunkSendRequest {
+            protocol: ProtocolType::Http,
+            host: "127.0.0.1".to_string(),
+            port: server.port,
+            public_key: None,
+            session_id: prepared.session_id.clone(),
+            file_id: "file-a".to_string(),
+            token,
+            path: source.clone(),
+            file: file_dto("file-a", LEN),
+            progress: None,
+        },
+        ChunkSendOptions {
+            chunk_size: 4 * 1024 * 1024,
+            ..ChunkSendOptions::default()
+        },
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(
+        matches!(outcome, ChunkSendOutcome::Rejected(_)),
+        "a chunk size mismatch must fall back, got {outcome:?}"
+    );
+
+    // The file was never touched: still pending, nothing published.
+    assert!(!server.save_dir.join("file-a").exists());
+    assert_no_temp_files(&server.save_dir);
+
+    tokio::fs::remove_dir_all(&source_dir).await.ok();
 }

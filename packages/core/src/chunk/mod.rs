@@ -18,13 +18,16 @@
 //! What deliberately lives *elsewhere*:
 //!
 //! * offset-based writing and atomic finalize → HTTP server receive path;
-//! * worker pool and adaptive concurrency → sender client;
+//! * worker pool and adaptive concurrency → [`send`] (this module's
+//!   transport-bound sender driver; the pure primitives stay here);
 //! * persistence → the resume store (SQLite), which serializes
 //!   [`scheduler::ChunkState`] rows;
 //! * progress events → the isolates bridge / Flutter UI.
 
 pub mod manifest;
 pub mod scheduler;
+#[cfg(feature = "http")]
+pub mod send;
 
 pub use manifest::{
     is_blake3_hex, layout, ChunkDescriptor, ChunkManifest, FileIdentity, ManifestError,
@@ -33,4 +36,9 @@ pub use manifest::{
 pub use scheduler::{
     ChunkScheduler, ChunkState, ChunkStatus, FailureOutcome, RetryPolicy, SchedulerCounts,
     SchedulerError,
+};
+#[cfg(feature = "http")]
+pub use send::{
+    AdaptiveConcurrency, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest, DEFAULT_MAX_WORKERS,
+    MAX_FILE_ATTEMPTS, send_file_chunked,
 };

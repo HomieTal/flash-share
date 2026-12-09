@@ -1,6 +1,7 @@
 pub mod chunk_receive;
 pub mod client_cert_verifier;
 pub mod collect_to_json;
+pub mod drain;
 pub mod error;
 pub mod pin;
 pub mod query;

@@ -1,5 +1,10 @@
 use super::{ClientError, ResponseExt, ResultWithPublicKey};
+use crate::chunk::ChunkManifest;
 use crate::http::client::url::{ApiVersion, TargetUrl};
+use crate::http::dto_chunk::{
+    ChunkAckDtoV2, CompleteResponseDtoV2, ManifestRequestDtoV2, ManifestResponseDtoV2,
+};
+use crate::http::StatusCodeError;
 use crate::http::dto_v2::{
     InfoResponseDtoV2, PrepareDownloadResponseDtoV2, PrepareUploadRequestDtoV2,
     PrepareUploadResponseDtoV2, PrepareUploadResultV2, RegisterDtoV2, RegisterResponseDtoV2,
@@ -57,6 +62,17 @@ impl LsHttpClientV2 {
             .build()?;
 
         Ok(Self { client })
+    }
+
+    /// A cheap handle to the same client for concurrent use.
+    ///
+    /// `reqwest::Client` clones share the connection pool, so parallel chunk
+    /// workers reuse the established connections instead of handshaking per
+    /// request.
+    pub fn clone_ref(&self) -> Self {
+        Self {
+            client: self.client.clone(),
+        }
     }
 
     /// Registers with another device for discovery.
@@ -276,6 +292,212 @@ impl LsHttpClientV2 {
             }
 
             Ok(())
+        };
+
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(ClientError::Cancelled),
+            result = response => result,
+        }
+    }
+
+    /// Sends the chunk manifest for one prepared file (chunk engine).
+    ///
+    /// POST /api/flash_share/v2/upload/manifest?sessionId=...&fileId=...&token=...
+    ///
+    /// The receiver answers with `accepted = false` (and an HTTP 200) when it
+    /// cannot take the manifest — no negotiated chunk engine, a stream
+    /// target, or a manifest that does not match the prepared file. That is
+    /// not an error: the caller falls back to the whole-file upload.
+    ///
+    /// # Arguments
+    /// * `manifest` - The full manifest of the file (identity + descriptors)
+    /// * `cancel` - Cancellation token; aborts with [`ClientError::Cancelled`]
+    pub async fn upload_manifest(
+        &self,
+        protocol: ProtocolType,
+        ip: &str,
+        port: u16,
+        public_key: Option<String>,
+        session_id: &str,
+        file_id: &str,
+        token: &str,
+        manifest: &ChunkManifest,
+        cancel: CancellationToken,
+    ) -> Result<ManifestResponseDtoV2, ClientError> {
+        let url = TargetUrl {
+            version: ApiVersion::V2,
+            protocol: protocol.as_str(),
+            host: ip.to_string(),
+            port,
+            path: "/upload/manifest",
+            params: &[
+                ("sessionId", session_id),
+                ("fileId", file_id),
+                ("token", token),
+            ],
+        }
+        .to_string();
+
+        let response = async {
+            let res = self
+                .client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .body(serde_json::to_string(&ManifestRequestDtoV2 {
+                    manifest: manifest.clone(),
+                })?)
+                .send()
+                .await?;
+
+            if protocol == ProtocolType::Https {
+                super::verify_cert_from_res(&res, public_key)?;
+            }
+
+            if res.status().as_u16() >= 400 {
+                return res.into_error().await;
+            }
+
+            Ok(res.json::<ManifestResponseDtoV2>().await?)
+        };
+
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(ClientError::Cancelled),
+            result = response => result,
+        }
+    }
+
+    /// Uploads one chunk of a file at its manifest offset (chunk engine).
+    ///
+    /// POST /api/flash_share/v2/upload/chunk?sessionId=...&fileId=...&token=...
+    ///     &index=...&offset=...&length=...
+    ///
+    /// `body` must carry exactly `length` bytes of the chunk. A 422 answer
+    /// means the receiver hashed the bytes and they do not match the chunk's
+    /// BLAKE3 checksum — the chunk stays unverified there and the caller
+    /// should retry it (409 means the same index is already in flight).
+    pub async fn upload_chunk(
+        &self,
+        protocol: ProtocolType,
+        ip: &str,
+        port: u16,
+        public_key: Option<String>,
+        session_id: &str,
+        file_id: &str,
+        token: &str,
+        index: u32,
+        offset: u64,
+        length: u64,
+        body: reqwest::Body,
+        cancel: CancellationToken,
+    ) -> Result<ChunkAckDtoV2, ClientError> {
+        let index_param = index.to_string();
+        let offset_param = offset.to_string();
+        let length_param = length.to_string();
+        let url = TargetUrl {
+            version: ApiVersion::V2,
+            protocol: protocol.as_str(),
+            host: ip.to_string(),
+            port,
+            path: "/upload/chunk",
+            params: &[
+                ("sessionId", session_id),
+                ("fileId", file_id),
+                ("token", token),
+                ("index", &index_param),
+                ("offset", &offset_param),
+                ("length", &length_param),
+            ],
+        }
+        .to_string();
+
+        let response = async {
+            let res = self.client.post(&url).body(body).send().await?;
+
+            if protocol == ProtocolType::Https {
+                super::verify_cert_from_res(&res, public_key)?;
+            }
+
+            if res.status().as_u16() >= 400 {
+                return res.into_error().await;
+            }
+
+            Ok(res.json::<ChunkAckDtoV2>().await?)
+        };
+
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(ClientError::Cancelled),
+            result = response => result,
+        }
+    }
+
+    /// Runs the receiver's final verification gate for one file and asks it
+    /// to publish the reconstructed file (chunk engine).
+    ///
+    /// POST /api/flash_share/v2/upload/complete?sessionId=...&fileId=...&token=...
+    ///
+    /// A 422/500 answer *with* a complete-response body is a protocol
+    /// outcome, not a transport failure: `verified = false` carries the
+    /// reason (the whole-file hash mismatched, or publishing failed) and the
+    /// receiver has already reset the file for a retry. Only statuses
+    /// without that body are reported as [`ClientError::StatusCode`].
+    pub async fn upload_complete(
+        &self,
+        protocol: ProtocolType,
+        ip: &str,
+        port: u16,
+        public_key: Option<String>,
+        session_id: &str,
+        file_id: &str,
+        token: &str,
+        cancel: CancellationToken,
+    ) -> Result<CompleteResponseDtoV2, ClientError> {
+        let url = TargetUrl {
+            version: ApiVersion::V2,
+            protocol: protocol.as_str(),
+            host: ip.to_string(),
+            port,
+            path: "/upload/complete",
+            params: &[
+                ("sessionId", session_id),
+                ("fileId", file_id),
+                ("token", token),
+            ],
+        }
+        .to_string();
+
+        let response = async {
+            let res = self.client.post(&url).send().await?;
+
+            if protocol == ProtocolType::Https {
+                super::verify_cert_from_res(&res, public_key)?;
+            }
+
+            let status = res.status().as_u16();
+            let text = res.text().await.unwrap_or_default();
+
+            if status == 200 || status == 422 || status == 500 {
+                if let Ok(body) = serde_json::from_str::<CompleteResponseDtoV2>(&text) {
+                    return Ok(body);
+                }
+                // An error status without the protocol body (e.g. a bare
+                // 500) is reported like any other error.
+                return Err(ClientError::StatusCode(StatusCodeError {
+                    status,
+                    message: if text.is_empty() { None } else { Some(text) },
+                }));
+            }
+
+            let message = match serde_json::from_str::<crate::http::dto::ErrorResponse>(&text) {
+                Ok(error) => error.message,
+                Err(_) => text,
+            };
+            Err(ClientError::StatusCode(StatusCodeError {
+                status,
+                message: if message.is_empty() { None } else { Some(message) },
+            }))
         };
 
         tokio::select! {

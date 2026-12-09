@@ -1,4 +1,4 @@
-use crate::chunk::{MAX_CHUNK_SIZE, MIN_CHUNK_SIZE};
+use crate::chunk::{ChunkDescriptor, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE};
 use crate::http::dto_chunk::{
     ChunkAckDtoV2, ChunkAckStatusV2, ChunkEngineAcceptDtoV2, ChunkEngineOfferDtoV2,
     CompleteResponseDtoV2, ManifestRequestDtoV2, ManifestResponseDtoV2, ResumeStateDtoV2,
@@ -13,6 +13,7 @@ use crate::http::server::common::chunk_receive::{
     ChunkReceiveV2, FinalizeFailure, WriterCommand,
 };
 use crate::http::server::common::collect_to_json::CollectToJson;
+use crate::http::server::common::drain::{drain_body, drain_then};
 use crate::http::server::common::error::AppError;
 use crate::http::server::common::pin::check_pin;
 use crate::http::server::common::query::parse_query;
@@ -30,7 +31,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -250,16 +251,24 @@ pub(crate) async fn prepare_upload(
     state: AppState,
     client_info: RequestClientInfo,
 ) -> Result<Response<BoxedBody>, AppError> {
-    let v2 = require_v2(&state)?;
+    let v2 = match require_v2(&state) {
+        Ok(v2) => v2,
+        Err(err) => return Err(drain_then(req, err).await),
+    };
     let query = parse_query(req.uri().query());
 
-    check_pin(
+    if let Err(err) = check_pin(
         v2.pin.as_deref(),
         &v2.pin_attempts,
         &query,
         client_info.ip.ip,
     )
-    .await?;
+    .await
+    {
+        // Answer before the body is read: drain it first so the rejection
+        // reaches the sender instead of racing a connection reset.
+        return Err(drain_then(req, err).await);
+    }
 
     let mut payload = req
         .into_body()
@@ -415,38 +424,51 @@ pub(crate) async fn upload(
     state: AppState,
     client_info: RequestClientInfo,
 ) -> Result<Response<BoxedBody>, AppError> {
-    let v2 = require_v2(&state)?;
-    let query = parse_query(req.uri().query());
+    // Every decision taken before the first body byte is made in one block,
+    // so each early answer funnels through the same drain below: a response
+    // written over an unread body would otherwise race a connection reset.
+    let prepare = async {
+        let v2 = require_v2(&state)?;
+        let query = parse_query(req.uri().query());
 
-    let (Some(session_id), Some(file_id), Some(token)) = (
-        query.get("sessionId"),
-        query.get("fileId"),
-        query.get("token"),
-    ) else {
-        return Err(AppError::Message(
-            StatusCode::BAD_REQUEST,
-            "Missing parameters".to_string(),
-        ));
-    };
+        let (Some(session_id), Some(file_id), Some(token)) = (
+            query.get("sessionId"),
+            query.get("fileId"),
+            query.get("token"),
+        ) else {
+            return Err(AppError::Message(
+                StatusCode::BAD_REQUEST,
+                "Missing parameters".to_string(),
+            ));
+        };
 
-    // Validate the request and mark the file as in progress.
-    let file_dto = {
-        let mut slot = v2.session.lock().await;
-        let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
-            return Err(invalid_token_error());
+        // Validate the request and mark the file as in progress.
+        let file_dto = {
+            let mut slot = v2.session.lock().await;
+            let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
+                return Err(invalid_token_error());
+            };
+            if session.session_id != *session_id || session.sender_ip != client_info.ip {
+                return Err(invalid_token_error());
+            }
+            let Some(file) = session.files.get_mut(file_id) else {
+                return Err(invalid_token_error());
+            };
+            if file.token != *token || file.status != FileStatusV2::Pending {
+                return Err(invalid_token_error());
+            }
+            file.status = FileStatusV2::InProgress;
+            file.attempts = file.attempts.saturating_add(1);
+            file.dto.clone()
         };
-        if session.session_id != *session_id || session.sender_ip != client_info.ip {
-            return Err(invalid_token_error());
-        }
-        let Some(file) = session.files.get_mut(file_id) else {
-            return Err(invalid_token_error());
-        };
-        if file.token != *token || file.status != FileStatusV2::Pending {
-            return Err(invalid_token_error());
-        }
-        file.status = FileStatusV2::InProgress;
-        file.attempts = file.attempts.saturating_add(1);
-        file.dto.clone()
+
+        Ok((v2, session_id.to_string(), file_id.to_string(), file_dto))
+    }
+    .await;
+
+    let (v2, session_id, file_id, file_dto) = match prepare {
+        Ok(prepared) => prepared,
+        Err(err) => return Err(drain_then(req, err).await),
     };
 
     // Marks the file as failed if this request is aborted mid-transfer.
@@ -563,8 +585,17 @@ pub(crate) async fn upload_manifest(
     state: AppState,
     client_info: RequestClientInfo,
 ) -> Result<Response<BoxedBody>, AppError> {
-    let v2 = require_v2(&state)?;
-    let (session_id, file_id, token) = parse_chunk_query(req.uri().query())?;
+    let v2 = match require_v2(&state) {
+        Ok(v2) => v2,
+        Err(err) => return Err(drain_then(req, err).await),
+    };
+    // A query rejection answers before the manifest body is read, so the
+    // body is drained first (see `drain_then`).
+    let parsed = parse_chunk_query(req.uri().query());
+    let (session_id, file_id, token) = match parsed {
+        Ok(parts) => parts,
+        Err(err) => return Err(drain_then(req, err).await),
+    };
     let request: ManifestRequestDtoV2 = req.into_body().collect_to_json().await?;
     let manifest = request.manifest;
 
@@ -715,6 +746,83 @@ pub(crate) async fn upload_manifest(
     Ok(manifest_accepted(None))
 }
 
+/// What [`upload_chunk`]'s pre-body phase decided about a chunk slot.
+enum ChunkClaim {
+    /// The chunk is free: its body may be streamed into the file.
+    Claimed {
+        index: u32,
+        descriptor: ChunkDescriptor,
+        writer_tx: mpsc::Sender<WriterCommand>,
+    },
+    /// The chunk is already verified — answer idempotently without reading
+    /// the body (which still has to be drained before the response).
+    Duplicate(Response<BoxedBody>),
+}
+
+/// Authorizes a chunk upload and claims its slot before any body byte is
+/// read: an index is either free, already verified (duplicate), or currently
+/// being received.
+///
+/// Runs without touching the request, so the caller can drain the body
+/// *after* the session lock is released — a rejected request never stalls
+/// the other workers.
+async fn claim_chunk(
+    v2: &Arc<V2State>,
+    client_info: &RequestClientInfo,
+    query: &HashMap<String, String>,
+    session_id: &str,
+    file_id: &str,
+    token: &str,
+) -> Result<ChunkClaim, AppError> {
+    let index = parse_query_param::<u32>(query, "index")?;
+    let offset = parse_query_param::<u64>(query, "offset")?;
+    let length = parse_query_param::<u64>(query, "length")?;
+
+    let mut slot = v2.session.lock().await;
+    let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
+        return Err(invalid_token_error());
+    };
+    if session.session_id != session_id || session.sender_ip != client_info.ip {
+        return Err(invalid_token_error());
+    }
+    let Some(file) = session.files.get_mut(file_id) else {
+        return Err(invalid_token_error());
+    };
+    if file.token != token || file.status != FileStatusV2::InProgress {
+        return Err(invalid_token_error());
+    }
+    let Some(entry) = session.chunk_files.get_mut(file_id) else {
+        return Err(invalid_token_error());
+    };
+
+    validate_chunk_request(&entry.manifest, index, offset, length)
+        .map_err(|reason| AppError::Message(StatusCode::BAD_REQUEST, reason))?;
+
+    if entry.verified[index as usize] {
+        return Ok(ChunkClaim::Duplicate(chunk_ack_response(
+            entry,
+            index,
+            ChunkAckStatusV2::Duplicate,
+        )));
+    }
+    if entry.in_flight[index as usize] {
+        return Err(AppError::Message(
+            StatusCode::CONFLICT,
+            format!("Chunk {index} is already being received"),
+        ));
+    }
+    entry.in_flight[index as usize] = true;
+    Ok(ChunkClaim::Claimed {
+        index,
+        descriptor: entry
+            .manifest
+            .chunk(index)
+            .expect("index validated against the manifest")
+            .clone(),
+        writer_tx: entry.writer_tx.clone(),
+    })
+}
+
 /// `POST /api/flash_share/v2/upload/chunk` — streams one chunk of the body
 /// into the file at its manifest offset.
 ///
@@ -727,54 +835,33 @@ pub(crate) async fn upload_chunk(
     state: AppState,
     client_info: RequestClientInfo,
 ) -> Result<Response<BoxedBody>, AppError> {
-    let v2 = require_v2(&state)?;
+    let v2 = match require_v2(&state) {
+        Ok(v2) => v2,
+        Err(err) => return Err(drain_then(req, err).await),
+    };
     let query = parse_query(req.uri().query());
-    let (session_id, file_id, token) = parse_chunk_query(req.uri().query())?;
-    let index = parse_query_param::<u32>(&query, "index")?;
-    let offset = parse_query_param::<u64>(&query, "offset")?;
-    let length = parse_query_param::<u64>(&query, "length")?;
 
-    // Claim the chunk before reading a single body byte: an index is either
-    // free, already verified (duplicate), or currently being received.
-    let (descriptor, writer_tx) = {
-        let mut slot = v2.session.lock().await;
-        let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
-            return Err(invalid_token_error());
-        };
-        if session.session_id != session_id || session.sender_ip != client_info.ip {
-            return Err(invalid_token_error());
-        }
-        let Some(file) = session.files.get_mut(&file_id) else {
-            return Err(invalid_token_error());
-        };
-        if file.token != token || file.status != FileStatusV2::InProgress {
-            return Err(invalid_token_error());
-        }
-        let Some(entry) = session.chunk_files.get_mut(&file_id) else {
-            return Err(invalid_token_error());
-        };
+    // A query rejection answers before the body is read, so it is drained
+    // first (see `drain_then`).
+    let parsed = parse_chunk_query(req.uri().query());
+    let (session_id, file_id, token) = match parsed {
+        Ok(parts) => parts,
+        Err(err) => return Err(drain_then(req, err).await),
+    };
 
-        validate_chunk_request(&entry.manifest, index, offset, length)
-            .map_err(|reason| AppError::Message(StatusCode::BAD_REQUEST, reason))?;
-
-        if entry.verified[index as usize] {
-            return Ok(chunk_ack_response(entry, index, ChunkAckStatusV2::Duplicate));
+    let claim = claim_chunk(&v2, &client_info, &query, &session_id, &file_id, &token).await;
+    let (index, descriptor, writer_tx) = match claim {
+        Ok(ChunkClaim::Claimed {
+            index,
+            descriptor,
+            writer_tx,
+        }) => (index, descriptor, writer_tx),
+        Ok(ChunkClaim::Duplicate(response)) => {
+            // Idempotent answer decided from the claim alone: the body still
+            // has to be consumed before the response goes out.
+            return Ok(drain_then(req, response).await);
         }
-        if entry.in_flight[index as usize] {
-            return Err(AppError::Message(
-                StatusCode::CONFLICT,
-                format!("Chunk {index} is already being received"),
-            ));
-        }
-        entry.in_flight[index as usize] = true;
-        (
-            entry
-                .manifest
-                .chunk(index)
-                .expect("index validated against the manifest")
-                .clone(),
-            entry.writer_tx.clone(),
-        )
+        Err(err) => return Err(drain_then(req, err).await),
     };
 
     // Releases the claim if this request is cancelled mid-body, so the
@@ -849,11 +936,18 @@ pub(crate) async fn upload_complete(
     state: AppState,
     client_info: RequestClientInfo,
 ) -> Result<Response<BoxedBody>, AppError> {
-    let v2 = require_v2(&state)?;
-    let (session_id, file_id, token) = parse_chunk_query(req.uri().query())?;
-    // The endpoint carries no body; the request is consumed so the
-    // connection accounting stays consistent.
-    drop(req);
+    let v2 = match require_v2(&state) {
+        Ok(v2) => v2,
+        Err(err) => return Err(drain_then(req, err).await),
+    };
+    let parsed = parse_chunk_query(req.uri().query());
+    let (session_id, file_id, token) = match parsed {
+        Ok(parts) => parts,
+        Err(err) => return Err(drain_then(req, err).await),
+    };
+    // The endpoint carries no body of its own; drain anyway so a request
+    // that does send one is fully consumed before the response goes out.
+    drain_body(req.into_body(), MAX_CHUNK_SIZE).await;
 
     // Phase 1: authorize and make sure every chunk is verified.
     let writer_tx = {
