@@ -2,6 +2,7 @@ use crate::crypto;
 use crate::crypto::token::{SigningTokenKey, VerifyingTokenKey};
 use crate::model::transfer::FileDto;
 use crate::util::base64;
+use crate::webrtc::frame::{self, FrameError, LogicalMessage};
 use crate::webrtc::signaling::{ManagedSignalingConnection, WsServerSdpMessage};
 use anyhow::Result;
 use bytes::{Bytes, BytesMut};
@@ -24,6 +25,10 @@ use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::peer_connection::RTCPeerConnection;
+
+/// One message as it arrives on the wire: either a decoded logical message
+/// or a framing error (desync, bad length, unknown kind).
+type WireMessage = Result<LogicalMessage, FrameError>;
 
 /// Nonce message exchanged by both peers
 /// starting with the sending peer.
@@ -233,12 +238,11 @@ pub async fn send_offer(
             // Nonce exchange
             let nonce = {
                 let mut local_nonce = crypto::nonce::generate_nonce();
-                data_channel
-                    .send_text(&serde_json::to_string(&RTCNonceMessage {
-                        nonce: base64::encode(&local_nonce),
-                    })?)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to send nonce: {e}"))?;
+                send_control_json(&data_channel, &RTCNonceMessage {
+                    nonce: base64::encode(&local_nonce),
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed to send nonce: {e}"))?;
 
                 let mut remote_nonce = receive_nonce(&mut receive_rx).await?;
 
@@ -253,25 +257,17 @@ pub async fn send_offer(
             let local_token = crypto::token::generate_token_nonce(&signing_key, &nonce)
                 .map_err(|e| anyhow::anyhow!("Failed to generate token: {e}"))?;
 
-            data_channel
-                .send_text(&serde_json::to_string(&RTCTokenRequest {
+            send_control_json(
+                &data_channel,
+                &RTCTokenRequest {
                     token: local_token,
-                })?)
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to send token: {e}"))?;
+                },
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to send token: {e}"))?;
 
-            let token_response: RTCTokenResponse = match receive_rx.recv().await {
-                Some(msg) => {
-                    if !msg.is_string {
-                        return Err(anyhow::anyhow!("Expected string message"));
-                    }
-
-                    serde_json::from_slice(&msg.data)?
-                }
-                None => {
-                    return Err(anyhow::anyhow!("Failed to receive token response"));
-                }
-            };
+            let token_response: RTCTokenResponse =
+                serde_json::from_slice(&receive_control(&mut receive_rx).await?)?;
 
             let remote_token = match &token_response {
                 RTCTokenResponse::Ok { token } | RTCTokenResponse::PinRequired { token } => {
@@ -302,7 +298,6 @@ pub async fn send_offer(
                     &status_tx,
                     &pin_tx,
                     &mut receive_rx,
-                    false,
                     |data| {
                         let Ok(pin_res) = serde_json::from_slice::<RTCPinReceivingResponse>(&data)
                         else {
@@ -336,24 +331,18 @@ pub async fn send_offer(
                     |data_channel, result| {
                         let data_channel = Arc::clone(&data_channel);
                         async move {
-                            send_string_in_chunks(
+                            send_control_json(
                                 &data_channel,
-                                serde_json::to_string(&match result {
+                                &match result {
                                     VerifyPinResult::PinRequired => {
                                         RTCPinSendingResponse::PinRequired
                                     }
                                     VerifyPinResult::TooManyAttempts => {
                                         RTCPinSendingResponse::TooManyAttempts
                                     }
-                                })?,
-                                |data_channel, chunk| async move {
-                                    data_channel.send(&chunk).await?;
-                                    Ok(data_channel)
                                 },
                             )
                             .await?;
-
-                            send_delimiter(&data_channel).await?;
 
                             Ok(())
                         }
@@ -366,26 +355,10 @@ pub async fn send_offer(
 
             {
                 // send file list message
-                let file_list_req = serde_json::to_string(&RTCPinSendingResponse::Ok { files })?;
-
-                let result = send_string_in_chunks(
-                    Arc::clone(&data_channel),
-                    file_list_req,
-                    |data_channel, chunk| async move {
-                        data_channel.send(&chunk).await?;
-                        Ok(data_channel)
-                    },
-                )
-                .await;
+                let result =
+                    send_control_json(&data_channel, &RTCPinSendingResponse::Ok { files }).await;
 
                 if let Err(e) = result {
-                    let _ = status_tx.try_send(RTCStatus::Error(format!(
-                        "Failed to send file list message: {e}"
-                    )));
-                    return Err(e.into());
-                }
-
-                if let Err(e) = send_delimiter(&data_channel).await {
                     let _ = status_tx.try_send(RTCStatus::Error(format!(
                         "Failed to send file list message: {e}"
                     )));
@@ -397,7 +370,7 @@ pub async fn send_offer(
 
             // Receive file tokens
             let file_list_res = {
-                let bytes = receive_string_from_chunks(&mut receive_rx).await;
+                let bytes = receive_control(&mut receive_rx).await?;
                 let parsed: RTCFileListResponse = serde_json::from_slice(&*bytes).map_err(|e| {
                     anyhow::anyhow!("Failed to deserialize file list response: {e}")
                 })?;
@@ -415,9 +388,7 @@ pub async fn send_offer(
                         crypto::token::parse_public_key(&public_key, signature_identifier)?;
                     if !crypto::token::verify_token_nonce(&*parsed_key, &remote_token, &nonce) {
                         wait_buffer_empty(&data_channel).await;
-                        data_channel
-                            .send_text(&serde_json::to_string(&RTCPairResponse::InvalidSignature)?)
-                            .await?;
+                        send_control_json(&data_channel, &RTCPairResponse::InvalidSignature).await?;
                         return Err(anyhow::anyhow!("Invalid token signature or nonce"));
                     }
 
@@ -428,17 +399,14 @@ pub async fn send_offer(
 
                     let pair_user_response = pair_res_rx.await?;
                     if pair_user_response {
-                        data_channel
-                            .send_text(&serde_json::to_string(&RTCPairResponse::Ok { public_key })?)
+                        send_control_json(&data_channel, &RTCPairResponse::Ok { public_key })
                             .await?;
                     } else {
-                        data_channel
-                            .send_text(&serde_json::to_string(&RTCPairResponse::PairDeclined)?)
-                            .await?;
+                        send_control_json(&data_channel, &RTCPairResponse::PairDeclined).await?;
                     }
 
                     let file_list_res = {
-                        let bytes = receive_string_from_chunks(&mut receive_rx).await;
+                        let bytes = receive_control(&mut receive_rx).await?;
                         let parsed: RTCFileListResponse =
                             serde_json::from_slice(&*bytes).map_err(|e| {
                                 anyhow::anyhow!("Failed to deserialize file list response: {e}")
@@ -518,10 +486,7 @@ pub async fn send_offer(
                     token: file_token.clone(),
                 };
 
-                if let Err(e) = data_channel
-                    .send_text(serde_json::to_string(&header)?)
-                    .await
-                {
+                if let Err(e) = send_control_json(&data_channel, &header).await {
                     let _ = error_tx
                         .send(RTCFileError {
                             file_id: message.file_id,
@@ -535,7 +500,7 @@ pub async fn send_offer(
                     Arc::clone(&data_channel),
                     message.binary_rx,
                     |data_channel, chunk| async move {
-                        data_channel.send(&chunk).await?;
+                        data_channel.send(&frame::encode_data(&chunk)).await?;
                         Ok(data_channel)
                     },
                 )
@@ -550,11 +515,15 @@ pub async fn send_offer(
                         .await;
                     continue;
                 }
+
+                // The receiver acks the file when this marker arrives.
+                data_channel.send(&frame::end_of_file()).await?;
             }
 
             wait_buffer_empty(&data_channel).await;
 
-            send_delimiter(&data_channel).await?;
+            // Every file ended with EndOfFile; this ends the session.
+            data_channel.send(&frame::end_of_stream()).await?;
 
             receive_rx.recv().await;
 
@@ -679,12 +648,11 @@ pub async fn accept_offer(
                 let mut remote_nonce = receive_nonce(&mut receive_rx).await?;
 
                 let mut local_nonce = crypto::nonce::generate_nonce();
-                data_channel
-                    .send_text(&serde_json::to_string(&RTCNonceMessage {
-                        nonce: base64::encode(&local_nonce),
-                    })?)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to send nonce: {e}"))?;
+                send_control_json(&data_channel, &RTCNonceMessage {
+                    nonce: base64::encode(&local_nonce),
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed to send nonce: {e}"))?;
 
                 // Final nonce: sender_nonce || receiver_nonce
                 remote_nonce.append(&mut local_nonce);
@@ -694,26 +662,15 @@ pub async fn accept_offer(
             tracing::debug!("Nonce exchanged. Exchanging token...");
 
             // Token exchange
-            let remote_token = match receive_rx.recv().await {
-                Some(msg) => {
-                    if !msg.is_string {
-                        return Err(anyhow::anyhow!("Expected string message"));
-                    }
-
-                    serde_json::from_slice::<RTCTokenRequest>(&msg.data)?.token
-                }
-                None => {
-                    return Err(anyhow::anyhow!("Failed to receive token"));
-                }
-            };
+            let remote_token =
+                serde_json::from_slice::<RTCTokenRequest>(&receive_control(&mut receive_rx).await?)?
+                    .token;
 
             if let Some(expecting_public_key) = expecting_public_key {
                 // Optionally, verify the token signature
                 if !crypto::token::verify_token_nonce(&*expecting_public_key, &remote_token, &nonce)
                 {
-                    data_channel
-                        .send_text(&serde_json::to_string(&RTCTokenResponse::InvalidSignature)?)
-                        .await?;
+                    send_control_json(&data_channel, &RTCTokenResponse::InvalidSignature).await?;
                     wait_buffer_empty(&data_channel).await;
                     return Err(anyhow::anyhow!("Invalid token signature or nonce"));
                 }
@@ -724,13 +681,15 @@ pub async fn accept_offer(
                 let local_token = crypto::token::generate_token_nonce(&signing_key, &nonce)
                     .map_err(|e| anyhow::anyhow!("Failed to generate token: {e}"))?;
 
-                data_channel
-                    .send_text(&serde_json::to_string(&match pin {
+                send_control_json(
+                    &data_channel,
+                    &match pin {
                         Some(_) => RTCTokenResponse::PinRequired { token: local_token },
                         None => RTCTokenResponse::Ok { token: local_token },
-                    })?)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to send token: {e}"))?;
+                    },
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed to send token: {e}"))?;
             }
 
             if let Some(pin) = &pin {
@@ -744,28 +703,25 @@ pub async fn accept_offer(
                     |data_channel, result| {
                         let data_channel = Arc::clone(&data_channel);
                         async move {
-                            data_channel
-                                .send_text(&serde_json::to_string(&match result {
+                            send_control_json(
+                                &data_channel,
+                                &match result {
                                     VerifyPinResult::PinRequired => {
                                         RTCPinReceivingResponse::PinRequired
                                     }
                                     VerifyPinResult::TooManyAttempts => {
                                         RTCPinReceivingResponse::TooManyAttempts
                                     }
-                                })?)
-                                .await?;
+                                },
+                            )
+                            .await?;
                             Ok(())
                         }
                     },
                 )
                 .await?;
 
-                data_channel
-                    .send_text(
-                        serde_json::to_string(&RTCPinReceivingResponse::Ok)
-                            .expect("Failed to serialize"),
-                    )
-                    .await?;
+                send_control_json(&data_channel, &RTCPinReceivingResponse::Ok).await?;
 
                 tracing::debug!("PIN challenge done.");
             }
@@ -773,7 +729,7 @@ pub async fn accept_offer(
             tracing::debug!("Waiting for sender PIN status...");
 
             let pin_response = {
-                let bytes = receive_string_from_chunks(&mut receive_rx).await;
+                let bytes = receive_control(&mut receive_rx).await?;
                 let parsed: RTCPinSendingResponse =
                     serde_json::from_slice(&*bytes).map_err(|e| {
                         anyhow::anyhow!("Failed to deserialize file list response: {e}")
@@ -790,7 +746,6 @@ pub async fn accept_offer(
                         &status_tx,
                         &pin_tx,
                         &mut receive_rx,
-                        true,
                         |data| {
                             let Ok(pin_res) =
                                 serde_json::from_slice::<RTCPinSendingResponse>(&data)
@@ -841,17 +796,11 @@ pub async fn accept_offer(
 
             let Some(selected_files) = selected_files else {
                 // Declined by the user
-                send_string_in_chunks(
-                    Arc::clone(&data_channel),
-                    serde_json::to_string(&RTCFileListResponse::Declined)?,
-                    |data_channel, chunk| async move {
-                        data_channel.send(&chunk).await?;
-                        Ok(data_channel)
-                    },
+                send_control_json(
+                    &data_channel,
+                    &RTCFileListResponse::Declined,
                 )
                 .await?;
-
-                send_delimiter(&data_channel).await?;
 
                 return Ok(());
             };
@@ -864,152 +813,147 @@ pub async fn accept_offer(
                 })
                 .collect::<HashMap<String, String>>();
 
-            send_string_in_chunks(
-                Arc::clone(&data_channel),
-                serde_json::to_string(&RTCFileListResponse::Ok {
+            send_control_json(
+                &data_channel,
+                &RTCFileListResponse::Ok {
                     files: file_tokens.clone(),
-                })?,
-                |data_channel, chunk| async move {
-                    data_channel.send(&chunk).await?;
-                    Ok(data_channel)
                 },
             )
             .await?;
-
-            send_delimiter(&data_channel).await?;
 
             tracing::debug!("Sent file tokens.");
 
             // Receive files
             let mut file_state: Option<RTCFileState> = None;
-            while let Some(msg) = receive_rx.recv().await {
-                if msg.is_string {
-                    // End of last file
-                    let last_file_id = file_state.as_ref().map(|s| s.file_id.clone());
-                    file_state = None;
+            while let Some(item) = receive_rx.recv().await {
+                let msg = match item {
+                    Ok(msg) => msg,
+                    Err(e) => return Err(anyhow::anyhow!("WebRTC frame error: {e}")),
+                };
 
-                    if let Some(last_file_id) = last_file_id {
-                        let error = match user_error_tx.recv().await {
-                            Some(result) => {
-                                if result.success {
-                                    None
-                                } else {
-                                    Some(result.error.map_or("Unknown error".to_string(), |e| e))
+                match msg {
+                    // A file marker closes the current file; a control message
+                    // (the next header) closes the previous file and opens the
+                    // next — mirroring the previous header/delimiter scheme.
+                    LogicalMessage::EndOfFile => {
+                        // Dropping the state closes binary_tx so the app can
+                        // finish the file and report its result.
+                        if let Some(RTCFileState { file_id, .. }) = file_state.take() {
+                            ack_received_file(&data_channel, &mut user_error_tx, file_id).await?;
+                        }
+                    }
+                    LogicalMessage::Control(header_bytes) => {
+                        if let Some(RTCFileState { file_id, .. }) = file_state.take() {
+                            ack_received_file(&data_channel, &mut user_error_tx, file_id).await?;
+                        }
+
+                        let header: RTCSendFileHeaderRequest =
+                            serde_json::from_slice(&header_bytes)?;
+                        match file_tokens.get(&header.id) {
+                            Some(entry) => {
+                                if header.token != *entry {
+                                    let _ = error_tx
+                                        .send(RTCFileError {
+                                            file_id: header.id,
+                                            error: "Invalid token".to_string(),
+                                        })
+                                        .await;
+                                    continue;
                                 }
                             }
-                            None => Some("Failed to receive file result".to_string()),
-                        };
-
-                        data_channel
-                            .send_text(serde_json::to_string(&RTCSendFileResponse {
-                                id: last_file_id,
-                                success: error.is_none(),
-                                error,
-                            })?)
-                            .await?;
-
-                        if is_delimiter(&msg) {
-                            // End of all files
-
-                            // Wait for the last status to be sent
-                            let _ = tokio::time::timeout(Duration::from_secs(5), async {
-                                wait_buffer_empty(&data_channel).await;
-                            })
-                            .await;
-
-                            break;
-                        }
-                    }
-
-                    let header: RTCSendFileHeaderRequest = serde_json::from_slice(&msg.data)?;
-                    match file_tokens.get(&header.id) {
-                        Some(entry) => {
-                            if header.token != *entry {
-                                let _ = error_tx
-                                    .send(RTCFileError {
-                                        file_id: header.id,
-                                        error: "Invalid token".to_string(),
-                                    })
-                                    .await;
-                                continue;
-                            }
-                        }
-                        None => {
-                            let _ = error_tx
-                                .send(RTCFileError {
-                                    file_id: header.id,
-                                    error: "File not found".to_string(),
-                                })
-                                .await;
-                            continue;
-                        }
-                    }
-
-                    let (tx, rx) = mpsc::channel::<Bytes>(4);
-
-                    let size = {
-                        let entry = file_list.iter().find(|f| f.id == header.id);
-                        match entry {
-                            Some(file) => file.size,
                             None => {
                                 let _ = error_tx
                                     .send(RTCFileError {
                                         file_id: header.id,
-                                        error: "Expected size to be available".to_string(),
+                                        error: "File not found".to_string(),
                                     })
                                     .await;
                                 continue;
                             }
                         }
-                    };
 
-                    file_state = Some(RTCFileState {
-                        file_id: header.id.clone(),
-                        size,
-                        received: 0,
-                        binary_tx: tx,
-                    });
+                        let (tx, rx) = mpsc::channel::<Bytes>(4);
 
-                    let _ = receiving_tx
-                        .send(RTCFile {
+                        let size = {
+                            let entry = file_list.iter().find(|f| f.id == header.id);
+                            match entry {
+                                Some(file) => file.size,
+                                None => {
+                                    let _ = error_tx
+                                        .send(RTCFileError {
+                                            file_id: header.id,
+                                            error: "Expected size to be available".to_string(),
+                                        })
+                                        .await;
+                                    continue;
+                                }
+                            }
+                        };
+
+                        file_state = Some(RTCFileState {
                             file_id: header.id.clone(),
-                            binary_rx: rx,
-                        })
-                        .await;
-                } else {
-                    // publish binary data
-                    match &mut file_state {
-                        Some(state) => {
-                            state.received = state.received + msg.data.len() as u64;
-                            if state.received > state.size {
-                                // Sender transmitted more bytes than declared. Interrupt early
-                                // to avoid writing a corrupt/oversized file.
+                            size,
+                            received: 0,
+                            binary_tx: tx,
+                        });
+
+                        let _ = receiving_tx
+                            .send(RTCFile {
+                                file_id: header.id.clone(),
+                                binary_rx: rx,
+                            })
+                            .await;
+                    }
+                    LogicalMessage::Data(bytes) => {
+                        // publish binary data
+                        match &mut file_state {
+                            Some(state) => {
+                                state.received = state.received + bytes.len() as u64;
+                                if state.received > state.size {
+                                    // Sender transmitted more bytes than declared. Interrupt early
+                                    // to avoid writing a corrupt/oversized file.
+                                    let _ = error_tx
+                                        .send(RTCFileError {
+                                            file_id: state.file_id.clone(),
+                                            error: format!(
+                                                "Received more bytes than expected (expected {}, got {})",
+                                                state.size, state.received
+                                            ),
+                                        })
+                                        .await;
+
+                                    // Drop the state so the app-side receiver is closed and no
+                                    // further binaries for this file are forwarded.
+                                    file_state = None;
+                                    continue;
+                                }
+
+                                state.binary_tx.send(bytes).await?;
+                            }
+                            None => {
                                 let _ = error_tx
                                     .send(RTCFileError {
-                                        file_id: state.file_id.clone(),
-                                        error: format!(
-                                            "Received more bytes than expected (expected {}, got {})",
-                                            state.size, state.received
-                                        ),
+                                        file_id: "unknown".to_string(),
+                                        error: "Received binary data without a header".to_string(),
                                     })
                                     .await;
-
-                                // Drop the state so the app-side receiver is closed and no
-                                // further binaries for this file are forwarded.
-                                file_state = None;
-                                continue;
                             }
+                        }
+                    }
+                    LogicalMessage::EndOfStream => {
+                        // Normally the last file was closed by its marker; an
+                        // open file here means the sender stopped mid-file.
+                        if let Some(RTCFileState { file_id, .. }) = file_state.take() {
+                            ack_received_file(&data_channel, &mut user_error_tx, file_id).await?;
+                        }
 
-                            state.binary_tx.send(msg.data).await?;
-                        }
-                        None => {
-                            let _ = error_tx
-                                .send(RTCFileError {
-                                    file_id: "unknown".to_string(),
-                                    error: "Received binary data without a header".to_string(),
-                                })
-                                .await;
-                        }
+                        // Wait for the last status to be sent
+                        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                            wait_buffer_empty(&data_channel).await;
+                        })
+                        .await;
+
+                        break;
                     }
                 }
             }
@@ -1097,27 +1041,15 @@ async fn create_peer_connection(
     Ok((Arc::new(peer_connection), done_rx))
 }
 
-async fn receive_nonce(receive_rx: &mut mpsc::Receiver<DataChannelMessage>) -> Result<Vec<u8>> {
-    let remote_nonce = match receive_rx.recv().await {
-        Some(msg) => {
-            if !msg.is_string {
-                return Err(anyhow::anyhow!("Expected string message"));
-            }
+async fn receive_nonce(receive_rx: &mut mpsc::Receiver<WireMessage>) -> Result<Vec<u8>> {
+    let bytes = receive_control(receive_rx).await?;
+    let nonce_msg: RTCNonceMessage = serde_json::from_slice(&bytes)?;
+    let remote_nonce = base64::decode(&nonce_msg.nonce)
+        .map_err(|e| anyhow::anyhow!("Failed to decode remote nonce: {e}"))?;
 
-            let nonce_msg: RTCNonceMessage = serde_json::from_slice(&msg.data)?;
-            let remote_nonce = base64::decode(&nonce_msg.nonce)
-                .map_err(|e| anyhow::anyhow!("Failed to decode remote nonce: {e}"))?;
-
-            if !crypto::nonce::validate_nonce(&remote_nonce) {
-                return Err(anyhow::anyhow!("Invalid remote nonce"));
-            }
-
-            remote_nonce
-        }
-        None => {
-            return Err(anyhow::anyhow!("Failed to receive nonce"));
-        }
-    };
+    if !crypto::nonce::validate_nonce(&remote_nonce) {
+        return Err(anyhow::anyhow!("Invalid remote nonce"));
+    }
 
     Ok(remote_nonce)
 }
@@ -1133,8 +1065,7 @@ async fn handle_pin<T>(
     data_channel: &Arc<RTCDataChannel>,
     status_tx: &mpsc::Sender<RTCStatus>,
     pin_tx: &mpsc::Sender<oneshot::Sender<String>>,
-    receive_rx: &mut mpsc::Receiver<DataChannelMessage>,
-    receive_in_chunks: bool,
+    receive_rx: &mut mpsc::Receiver<WireMessage>,
     parse_response: fn(Bytes) -> ChallengePinResult<T>,
 ) -> Result<T> {
     loop {
@@ -1149,24 +1080,9 @@ async fn handle_pin<T>(
             return Err(anyhow::anyhow!("PIN required but not provided"));
         };
 
-        data_channel
-            .send_text(&serde_json::to_string(&RTCPinMessage { pin })?)
-            .await?;
+        send_control_json(data_channel, &RTCPinMessage { pin }).await?;
 
-        let bytes = match receive_in_chunks {
-            true => receive_string_from_chunks(receive_rx).await,
-            false => {
-                let Some(init_status) = receive_rx.recv().await else {
-                    return Err(anyhow::anyhow!("Failed to receive initial message"));
-                };
-
-                if !init_status.is_string {
-                    return Err(anyhow::anyhow!("Expected string message"));
-                }
-
-                init_status.data
-            }
-        };
+        let bytes = receive_control(receive_rx).await?;
 
         let pin_res = parse_response(bytes);
         match pin_res {
@@ -1197,7 +1113,7 @@ async fn verify_pin<F, Fut>(
     pin_config: &PinConfig,
     data_channel: &Arc<RTCDataChannel>,
     status_tx: &mpsc::Sender<RTCStatus>,
-    receive_rx: &mut mpsc::Receiver<DataChannelMessage>,
+    receive_rx: &mut mpsc::Receiver<WireMessage>,
     mut send_initial_notice: bool,
     send_result: F,
 ) -> Result<()>
@@ -1233,14 +1149,10 @@ where
             send_result(&data_channel, VerifyPinResult::PinRequired).await?;
         }
 
-        remote_pin = match receive_rx.recv().await {
-            Some(msg) => {
-                let pin_req: RTCPinMessage = serde_json::from_slice(&msg.data)?;
-                pin_req.pin
-            }
-            None => {
-                return Err(anyhow::anyhow!("Failed to receive pin"));
-            }
+        remote_pin = {
+            let bytes = receive_control(receive_rx).await?;
+            let pin_req: RTCPinMessage = serde_json::from_slice(&bytes)?;
+            pin_req.pin
         };
 
         pin_try += 1;
@@ -1269,14 +1181,58 @@ fn decode_sdp(s: &str) -> Result<String> {
     Ok(result)
 }
 
-async fn send_delimiter(data_channel: &Arc<RTCDataChannel>) -> Result<()> {
-    // Somehow, empty messages are not received by the other peer, so we send a non-empty message
-    data_channel.send_text("0".to_string()).await?;
+/// Sends one JSON control message as framed control pieces (a message larger
+/// than one piece is split and terminated by an end-of-control marker).
+async fn send_control_json<T: Serialize>(
+    data_channel: &Arc<RTCDataChannel>,
+    value: &T,
+) -> Result<()> {
+    let json = serde_json::to_string(value)?;
+    for piece in frame::encode_control(json.as_bytes()) {
+        data_channel.send(&piece).await?;
+    }
     Ok(())
 }
 
-fn is_delimiter(msg: &DataChannelMessage) -> bool {
-    msg.is_string && msg.data.len() <= 1
+/// Receives the next logical message and requires it to be a control message.
+async fn receive_control(receive_rx: &mut mpsc::Receiver<WireMessage>) -> Result<Bytes> {
+    match receive_rx.recv().await {
+        Some(Ok(LogicalMessage::Control(bytes))) => Ok(bytes),
+        Some(Ok(other)) => Err(anyhow::anyhow!(
+            "Expected control message, got {:?}",
+            other
+        )),
+        Some(Err(e)) => Err(anyhow::anyhow!("WebRTC frame error: {e}")),
+        None => Err(anyhow::anyhow!("Data channel closed")),
+    }
+}
+
+/// Reports the result of a fully received file back to the sender.
+async fn ack_received_file(
+    data_channel: &Arc<RTCDataChannel>,
+    user_error_tx: &mut mpsc::Receiver<RTCSendFileResponse>,
+    file_id: String,
+) -> Result<()> {
+    let error = match user_error_tx.recv().await {
+        Some(result) => {
+            if result.success {
+                None
+            } else {
+                Some(result.error.map_or("Unknown error".to_string(), |e| e))
+            }
+        }
+        None => Some("Failed to receive file result".to_string()),
+    };
+
+    send_control_json(
+        data_channel,
+        &RTCSendFileResponse {
+            id: file_id,
+            success: error.is_none(),
+            error,
+        },
+    )
+    .await
 }
 
 async fn wait_buffer_empty(data_channel: &Arc<RTCDataChannel>) {
@@ -1340,29 +1296,36 @@ where
     process_in_chunks(data_channel, rx, callback).await
 }
 
-async fn receive_string_from_chunks(receive_rx: &mut mpsc::Receiver<DataChannelMessage>) -> Bytes {
-    let mut buffer = BytesMut::new();
-    while let Some(msg) = receive_rx.recv().await {
-        if msg.is_string {
-            break;
-        }
-
-        buffer.extend_from_slice(&msg.data);
-    }
-
-    buffer.freeze()
-}
-
 fn to_receive_stream(
     data_channel: &Arc<RTCDataChannel>,
     buffer: usize,
-) -> mpsc::Receiver<DataChannelMessage> {
+) -> mpsc::Receiver<WireMessage> {
     let (tx, rx) = mpsc::channel(buffer);
+    let assembler = Arc::new(std::sync::Mutex::new(frame::MessageAssembler::new()));
 
     data_channel.on_message(Box::new(move |msg: DataChannelMessage| {
         let tx = tx.clone();
+        let assembler = Arc::clone(&assembler);
         Box::pin(async move {
-            let _ = tx.send(msg).await;
+            let outcome = frame::decode(&msg.data).and_then(|frame| {
+                assembler
+                    .lock()
+                    .expect("frame assembler lock poisoned")
+                    .push(frame)
+            });
+
+            match outcome {
+                Ok(Some(message)) => {
+                    let _ = tx.send(Ok(message)).await;
+                }
+                Ok(None) => {
+                    // Piece of a message that is not complete yet.
+                }
+                Err(e) => {
+                    // Surface the desync to the reader instead of hanging.
+                    let _ = tx.send(Err(e)).await;
+                }
+            }
         })
     }));
 
