@@ -695,7 +695,14 @@ pub(crate) async fn upload_manifest(
         return Err(AppError::Status(StatusCode::INTERNAL_SERVER_ERROR));
     };
 
-    let entry = match ChunkReceiveV2::start(target, manifest, install.timestamps).await {
+    let entry = match ChunkReceiveV2::start(
+        target,
+        manifest,
+        install.timestamps,
+        v2.resume.as_ref(),
+    )
+    .await
+    {
         Ok(entry) => entry,
         Err(reason) => {
             tracing::info!("Chunked receive unavailable for file {file_id}: {reason}");
@@ -720,7 +727,7 @@ pub(crate) async fn upload_manifest(
     };
 
     // Phase 3: install the receive state and count this attempt.
-    {
+    let (resume, persist) = {
         let mut slot = v2.session.lock().await;
         let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
             // The session ended while the target was being resolved; the
@@ -740,10 +747,33 @@ pub(crate) async fn upload_manifest(
         }
         file.attempts = file.attempts.saturating_add(1);
         file.status = FileStatusV2::InProgress;
+        // A receive restored from the resume store (Stage 6) carries
+        // verified chunks; report them so the sender skips them. A fresh
+        // receive has none and answers exactly like before.
+        let resume = (entry.verified_count > 0).then(|| ResumeStateDtoV2 {
+            verified: entry.verified_indexes(),
+            total_chunks: entry.manifest.chunk_count,
+        });
+        let persist = match (&v2.resume, &entry.temp_path) {
+            (Some(store), Some(temp_path)) => Some((
+                store.clone(),
+                entry.manifest.clone(),
+                entry.verified.clone(),
+                temp_path.clone(),
+            )),
+            _ => None,
+        };
         session.chunk_files.insert(file_id.clone(), entry);
+        (resume, persist)
+    };
+
+    // Persist the accepted state (best-effort): a failed write degrades
+    // resume, never the transfer.
+    if let Some((store, manifest, verified, temp_path)) = persist {
+        store.upsert(&manifest, &verified, &temp_path).await;
     }
 
-    Ok(manifest_accepted(None))
+    Ok(manifest_accepted(resume))
 }
 
 /// What [`upload_chunk`]'s pre-body phase decided about a chunk slot.
@@ -898,13 +928,24 @@ pub(crate) async fn upload_chunk(
 
     match outcome {
         ChunkBodyOutcome::Verified => {
-            if !entry.verified[index as usize] {
+            let newly_verified = if !entry.verified[index as usize] {
                 entry.verified[index as usize] = true;
                 entry.verified_count += 1;
                 entry.verified_bytes += descriptor.length;
-            }
+                Some(entry.manifest.clone())
+            } else {
+                None
+            };
             entry.send_progress();
-            Ok(chunk_ack_response(entry, index, ChunkAckStatusV2::Verified))
+            let response = chunk_ack_response(entry, index, ChunkAckStatusV2::Verified);
+            // Stage 6: persist the verified bit outside the session lock —
+            // the bitmap must survive a crash, but a blocking write must
+            // not stall the other chunk workers.
+            drop(slot);
+            if let (Some(store), Some(manifest)) = (&v2.resume, newly_verified) {
+                store.mark_verified(&manifest, index).await;
+            }
+            Ok(response)
         }
         ChunkBodyOutcome::Corrupt(reason) => {
             tracing::warn!("Discarding corrupt chunk {index} of file {file_id}: {reason}");
@@ -1002,15 +1043,23 @@ pub(crate) async fn upload_complete(
     // Removing the receive state and finalizing the status happen under one
     // lock so a concurrent second `complete` cannot observe a half state.
     let mut result_tx = None;
+    let mut removed_manifest = None;
     {
         let mut slot = v2.session.lock().await;
         if let Some(SessionStateV2::Active(session)) = slot.as_mut() {
             if session.session_id == session_id {
                 if let Some(mut entry) = session.chunk_files.remove(&file_id) {
                     result_tx = entry.take_result_tx();
+                    removed_manifest = Some(entry.manifest.clone());
                 }
             }
         }
+    }
+
+    // The receive state is gone on every outcome (published, or reset for
+    // a retry), so its resume row goes with it (Stage 6).
+    if let (Some(store), Some(manifest)) = (&v2.resume, removed_manifest) {
+        store.remove(&manifest).await;
     }
 
     match finalize_result {

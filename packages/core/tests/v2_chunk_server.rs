@@ -57,10 +57,21 @@ impl Drop for ChunkTestServer {
 /// the chunk engine must reject so the sender can fall back to whole-file
 /// upload.
 async fn start_server(stream_target: bool) -> ChunkTestServer {
-    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let save_dir =
         std::env::temp_dir().join(format!("flash-share-chunk-test-{}", uuid::Uuid::new_v4()));
     tokio::fs::create_dir_all(&save_dir).await.unwrap();
+    start_server_in(stream_target, save_dir, None).await
+}
+
+/// Like [`start_server`], but with an explicit save directory and resume
+/// database — the cross-restart test runs two server instances over the
+/// same directories, as if the app had been killed and reopened.
+async fn start_server_in(
+    stream_target: bool,
+    save_dir: PathBuf,
+    resume_db: Option<PathBuf>,
+) -> ChunkTestServer {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
 
     let received: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
     let session_ends: Arc<Mutex<Vec<(String, SessionEndReasonV2)>>> =
@@ -150,6 +161,7 @@ async fn start_server(stream_target: bool) -> ChunkTestServer {
             pin: None,
             verify_checksums: true,
             event_tx,
+            resume_db,
         }),
         WebConfig::default(),
         stop_rx,
@@ -2139,4 +2151,218 @@ async fn sender_engine_refuses_a_mismatched_chunk_size() {
     assert_no_temp_files(&server.save_dir);
 
     tokio::fs::remove_dir_all(&source_dir).await.ok();
+}
+
+/// Shared shape of the cross-restart resume test; the child subprocess and
+/// the parent test must agree on the file exactly.
+const RESUME_LEN: u64 = 512 * 1024;
+const RESUME_CHUNK: u64 = 128 * 1024; // 4 chunks
+const RESUME_FILE_ID: &str = "file-a";
+
+/// Child half of [`persisted_resume_survives_a_receiver_restart`]: runs a
+/// receiver, accepts the manifest, receives two of four chunks, then exits
+/// *without running any destructor* — exactly what a killed app leaves
+/// behind: the temp file and the resume row on disk.
+#[ignore = "spawned as a subprocess by the restart test"]
+#[tokio::test]
+async fn resume_crash_child() {
+    let save_dir = PathBuf::from(
+        std::env::var("FLASH_SHARE_CRASH_SAVE_DIR").expect("save dir must be passed by the parent"),
+    );
+    let db = PathBuf::from(
+        std::env::var("FLASH_SHARE_CRASH_DB").expect("db path must be passed by the parent"),
+    );
+    let server = start_server_in(false, save_dir, Some(db)).await;
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto(RESUME_FILE_ID, RESUME_LEN)],
+        Some(RESUME_CHUNK),
+    )
+    .await;
+    let token = prepared.files[RESUME_FILE_ID].clone();
+    let manifest = build_manifest(
+        RESUME_LEN,
+        RESUME_FILE_ID,
+        &prepared.session_id,
+        RESUME_CHUNK,
+        "crash-child-transfer",
+    );
+
+    let http = raw_http();
+    let (status, body) = send_manifest(
+        &http,
+        &server,
+        &prepared.session_id,
+        RESUME_FILE_ID,
+        &token,
+        &manifest,
+    )
+    .await;
+    assert_eq!(status, 200, "manifest rejected: {body}");
+    assert_eq!(body["accepted"], true, "manifest not accepted: {body}");
+
+    for index in 0..2u32 {
+        let offset = index as u64 * RESUME_CHUNK;
+        let (status, body) = send_chunk(
+            &http,
+            &server,
+            &prepared.session_id,
+            RESUME_FILE_ID,
+            &token,
+            index,
+            offset,
+            RESUME_CHUNK,
+            patterned_bytes(offset, RESUME_CHUNK),
+        )
+        .await;
+        assert_eq!(status, 200, "chunk {index} failed: {body}");
+        assert_eq!(body["status"], "verified", "chunk {index}: {body}");
+    }
+
+    // Hard exit: no Drop, no session cleanup, no temp removal — a crash.
+    std::process::exit(0);
+}
+
+/// Stage 6 end to end: a receiver is killed mid-transfer and restarted on
+/// the same directories. The new instance must revalidate the persisted
+/// state, reuse the temp file, tell the sender which chunks to skip, and
+/// finish the transfer — even though the sender generates a *different*
+/// transfer ID this time (resume identity is content-based, see
+/// `resume_store`).
+#[tokio::test]
+async fn persisted_resume_survives_a_receiver_restart() {
+    use std::process::{Command, Stdio};
+
+    let save_dir =
+        std::env::temp_dir().join(format!("flash-share-resume-test-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&save_dir).await.unwrap();
+    let db = save_dir.join("resume.db");
+
+    // --- the receiver crashes halfway through the file -------------------
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "resume_crash_child",
+            "--ignored",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("FLASH_SHARE_CRASH_SAVE_DIR", &save_dir)
+        .env("FLASH_SHARE_CRASH_DB", &db)
+        .stdout(Stdio::null()) // no pipe that could fill up and stall it
+        .stderr(Stdio::inherit()) // child failures stay visible here
+        .spawn()
+        .expect("spawn crash child");
+    let status = tokio::time::timeout(
+        Duration::from_secs(60),
+        tokio::task::spawn_blocking(move || child.wait()),
+    )
+    .await
+    .expect("the child receiver must finish")
+    .expect("wait task")
+    .expect("wait for child");
+    assert!(status.success(), "the child receiver failed: {status}");
+
+    // The crash left exactly what resume needs behind.
+    let part_files = std::fs::read_dir(&save_dir)
+        .expect("read save dir")
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".flashshare-part")
+        })
+        .count();
+    assert_eq!(part_files, 1, "the crash must leave its temp file behind");
+    assert!(db.exists(), "the crash must leave the resume db behind");
+
+    // --- the receiver restarts on the same directories -------------------
+    let server = start_server_in(false, save_dir.clone(), Some(db)).await;
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto(RESUME_FILE_ID, RESUME_LEN)],
+        Some(RESUME_CHUNK),
+    )
+    .await;
+    let token = prepared.files[RESUME_FILE_ID].clone();
+
+    // A different transfer ID than the child used, on purpose: the resume
+    // key is content, not sender bookkeeping.
+    let manifest = build_manifest(
+        RESUME_LEN,
+        RESUME_FILE_ID,
+        &prepared.session_id,
+        RESUME_CHUNK,
+        "restart-parent-transfer",
+    );
+    let http = raw_http();
+    let (status, body) = send_manifest(
+        &http,
+        &server,
+        &prepared.session_id,
+        RESUME_FILE_ID,
+        &token,
+        &manifest,
+    )
+    .await;
+    assert_eq!(status, 200, "manifest rejected: {body}");
+    assert_eq!(body["accepted"], true, "manifest not accepted: {body}");
+    let resume = body["resume"]
+        .as_object()
+        .expect("the restarted receiver must offer resume state");
+    let verified: Vec<u64> = resume["verified"]
+        .as_array()
+        .expect("verified list")
+        .iter()
+        .map(|value| value.as_u64().expect("index"))
+        .collect();
+    assert_eq!(
+        verified,
+        vec![0, 1],
+        "exactly the chunks received before the crash must be skippable"
+    );
+    assert_eq!(resume["totalChunks"], 4);
+
+    // --- finish the remaining chunks and publish -------------------------
+    for index in 2..4u32 {
+        let offset = index as u64 * RESUME_CHUNK;
+        let (status, body) = send_chunk(
+            &http,
+            &server,
+            &prepared.session_id,
+            RESUME_FILE_ID,
+            &token,
+            index,
+            offset,
+            RESUME_CHUNK,
+            patterned_bytes(offset, RESUME_CHUNK),
+        )
+        .await;
+        assert_eq!(status, 200, "chunk {index} failed: {body}");
+        assert_eq!(body["status"], "verified", "chunk {index}: {body}");
+    }
+    let (status, body) = send_complete(
+        &http,
+        &server,
+        &prepared.session_id,
+        RESUME_FILE_ID,
+        &token,
+    )
+    .await;
+    assert_eq!(status, 200, "complete failed: {body}");
+    assert_eq!(body["verified"], true, "final verification failed: {body}");
+
+    let published = tokio::fs::read(save_dir.join(RESUME_FILE_ID))
+        .await
+        .expect("published file");
+    assert_eq!(
+        published,
+        patterned_bytes(0, RESUME_LEN),
+        "byte-for-byte delivery across the restart"
+    );
+    assert_no_temp_files(&save_dir);
 }

@@ -270,6 +270,7 @@ pub async fn start_server(
             pin,
             verify_checksums,
             event_tx,
+            resume_db: None,
         }),
         web_config,
         stop_rx,

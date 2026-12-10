@@ -48,6 +48,12 @@ pub struct ServerConfigV2 {
 
     /// Channel on which the server emits events that must be handled by the application.
     pub event_tx: mpsc::Sender<ServerEventV2>,
+
+    /// Path of the SQLite database that persists chunk resume state across
+    /// receiver restarts. `None` disables persistence (in-memory only).
+    /// A database that cannot be opened logs a warning and degrades to
+    /// `None` — transfers never fail because of it.
+    pub resume_db: Option<std::path::PathBuf>,
 }
 
 /// Runtime state of the v2 protocol endpoints.
@@ -66,6 +72,12 @@ pub(crate) struct V2State {
 
     /// Maps client IPs to the number of failed PIN attempts.
     pub(crate) pin_attempts: Mutex<LruCache<IpAddr, u32>>,
+
+    /// Persistent resume store (Stage 6). `None` when persistence is
+    /// disabled or the database could not be opened.
+    pub(crate) resume: Option<
+        std::sync::Arc<crate::http::server::common::resume_store::ResumeStore>,
+    >,
 }
 
 #[derive(Clone)]
@@ -100,12 +112,22 @@ impl AppState {
         web_config: WebConfig,
     ) -> Self {
         let v2 = v2_config.map(|config| {
+            let resume = config.resume_db.as_ref().and_then(|path| {
+                match crate::http::server::common::resume_store::ResumeStore::open(path) {
+                    Ok(store) => Some(store),
+                    Err(err) => {
+                        tracing::warn!("Resume persistence disabled: {err}");
+                        None
+                    }
+                }
+            });
             Arc::new(V2State {
                 pin: config.pin,
                 verify_checksums: config.verify_checksums,
                 event_tx: config.event_tx,
                 session: Mutex::new(None),
                 pin_attempts: Mutex::new(LruCache::new(NonZeroUsize::new(200).unwrap())),
+                resume,
             })
         });
 

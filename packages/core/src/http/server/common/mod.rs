@@ -6,5 +6,6 @@ pub mod error;
 pub mod pin;
 pub mod query;
 pub mod response;
+pub mod resume_store;
 pub mod save;
 pub mod session;

@@ -27,12 +27,14 @@
 //! file exists for a descriptor).
 
 use crate::chunk::{ChunkDescriptor, ChunkManifest};
+use crate::http::server::common::resume_store::ResumeStore;
 use crate::http::server::common::save::{FileTimestamps, FileUploadTarget};
 use crate::model::transfer::FileDto;
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 
@@ -78,8 +80,15 @@ pub(crate) enum FinalizeFailure {
 
 /// Where the writer task writes, derived from the application's target.
 enum WriterDestination {
-    /// Write into `temp`, rename to `final_path` on finalize.
-    Path { temp: PathBuf, final_path: PathBuf },
+    /// Write into `temp`, rename to `final_path` on finalize. `fresh`
+    /// distinguishes a new temp file (truncate on open, today's behavior)
+    /// from one restored by the resume store, whose already-received bytes
+    /// must survive.
+    Path {
+        temp: PathBuf,
+        final_path: PathBuf,
+        fresh: bool,
+    },
 
     /// Write directly into the provided descriptor (Android SAF documents,
     /// which have no path to address the file by).
@@ -107,6 +116,11 @@ pub(crate) struct ChunkReceiveV2 {
     /// Cumulative bytes of all verified chunks, reported as progress.
     pub(crate) verified_bytes: u64,
 
+    /// Temp file this receive writes into (path targets only — Android
+    /// descriptor targets have none). Persisted with the resume state when
+    /// the manifest is accepted.
+    pub(crate) temp_path: Option<PathBuf>,
+
     /// Channel to the file's writer task.
     pub(crate) writer_tx: mpsc::Sender<WriterCommand>,
 
@@ -122,6 +136,12 @@ pub(crate) struct ChunkReceiveV2 {
 impl ChunkReceiveV2 {
     /// Starts receiving `manifest` into the application-provided `target`.
     ///
+    /// When `store` holds a persisted record for this exact manifest whose
+    /// temp file is still a valid sibling of the destination, the receive
+    /// *resumes*: the existing temp file is reused and the persisted
+    /// verified bitmap seeds the state, so already-received chunks are
+    /// reported back to the sender instead of being transferred again.
+    ///
     /// Errors (and the protocol-level rejection the caller returns for them)
     /// mean the sender must fall back to the classic whole-file upload:
     /// the application chose a stream target, or the destination could not be
@@ -130,10 +150,11 @@ impl ChunkReceiveV2 {
         target: FileUploadTarget,
         manifest: ChunkManifest,
         timestamps: FileTimestamps,
+        store: Option<&Arc<ResumeStore>>,
     ) -> Result<Self, String> {
         let chunk_count = manifest.chunk_count as usize;
 
-        let (destination, result_tx, progress_tx) = match target {
+        let (destination, result_tx, progress_tx, temp_path, restored) = match target {
             FileUploadTarget::Stream { .. } => {
                 return Err(
                     "The application consumes uploads as a stream; chunked transfer \
@@ -146,16 +167,43 @@ impl ChunkReceiveV2 {
                 result_tx,
                 progress_tx,
             } => {
-                let instance = uuid::Uuid::new_v4().simple().to_string();
-                let temp = temp_path_for(&path, &manifest.identity.transfer_id, &instance);
-                (
-                    WriterDestination::Path {
-                        temp,
-                        final_path: path,
-                    },
-                    result_tx,
-                    progress_tx,
-                )
+                // Stage 6: a persisted receive for this exact content in
+                // this exact directory wins over a fresh temp file.
+                let restored = match store {
+                    Some(store) => store.restore(&manifest, &path).await,
+                    None => None,
+                };
+                match restored {
+                    Some(restored) => {
+                        let temp = restored.temp_path.clone();
+                        (
+                            WriterDestination::Path {
+                                temp,
+                                final_path: path,
+                                fresh: false,
+                            },
+                            result_tx,
+                            progress_tx,
+                            Some(restored.temp_path),
+                            Some(restored.verified),
+                        )
+                    }
+                    None => {
+                        let instance = uuid::Uuid::new_v4().simple().to_string();
+                        let temp = temp_path_for(&path, &manifest.identity.transfer_id, &instance);
+                        (
+                            WriterDestination::Path {
+                                temp: temp.clone(),
+                                final_path: path,
+                                fresh: true,
+                            },
+                            result_tx,
+                            progress_tx,
+                            Some(temp),
+                            None,
+                        )
+                    }
+                }
             }
             #[cfg(target_os = "android")]
             FileUploadTarget::Fd {
@@ -172,6 +220,8 @@ impl ChunkReceiveV2 {
                     WriterDestination::Fd(tokio::fs::File::from_std(std_file)),
                     result_tx,
                     progress_tx,
+                    None,
+                    None,
                 )
             }
         };
@@ -188,12 +238,30 @@ impl ChunkReceiveV2 {
             Err(_) => return Err("The file writer task failed to start".to_string()),
         }
 
+        // Seed the state from the restored bitmap (if any) so the manifest
+        // response can tell the sender exactly which chunks to skip.
+        let (verified, verified_count, verified_bytes) = match restored {
+            Some(flags) => {
+                let count = flags.iter().filter(|flag| **flag).count() as u32;
+                let bytes = manifest
+                    .chunks
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| flags[*index])
+                    .map(|(_, descriptor)| descriptor.length)
+                    .sum();
+                (flags, count, bytes)
+            }
+            None => (vec![false; chunk_count], 0, 0),
+        };
+
         Ok(Self {
             manifest,
-            verified: vec![false; chunk_count],
+            verified,
             in_flight: vec![false; chunk_count],
-            verified_count: 0,
-            verified_bytes: 0,
+            verified_count,
+            verified_bytes,
+            temp_path,
             writer_tx,
             result_tx: Some(result_tx),
             progress_tx,
@@ -445,12 +513,18 @@ fn spawn_writer(
 
     tokio::spawn(async move {
         let (mut file, mut temp) = match destination {
-            WriterDestination::Path { temp, final_path } => {
+            WriterDestination::Path {
+                temp,
+                final_path,
+                fresh,
+            } => {
                 // Opened for reading as well: finalize re-reads the complete
                 // file for the whole-file checksum (a write-only handle
-                // cannot, e.g. `File::create` on either platform).
+                // cannot, e.g. `File::create` on either platform). A restored
+                // temp (resume, Stage 6) must keep its already-received
+                // bytes, so only a fresh one is truncated.
                 let mut options = tokio::fs::OpenOptions::new();
-                options.read(true).write(true).create(true).truncate(true);
+                options.read(true).write(true).create(true).truncate(fresh);
                 match options.open(&temp).await {
                     Ok(file) => (file, Some((temp, final_path))),
                     Err(err) => {
@@ -831,6 +905,7 @@ mod tests {
             WriterDestination::Path {
                 temp: temp.clone(),
                 final_path: final_path.clone(),
+                fresh: true,
             },
             &manifest,
             FileTimestamps::default(),
@@ -866,6 +941,7 @@ mod tests {
             WriterDestination::Path {
                 temp: temp.clone(),
                 final_path: final_path.clone(),
+                fresh: true,
             },
             &manifest,
             FileTimestamps::default(),
@@ -907,6 +983,7 @@ mod tests {
             WriterDestination::Path {
                 temp: temp.clone(),
                 final_path: final_path.clone(),
+                fresh: true,
             },
             &manifest,
             FileTimestamps::default(),
@@ -952,6 +1029,7 @@ mod tests {
             WriterDestination::Path {
                 temp: temp.clone(),
                 final_path: final_path.clone(),
+                fresh: true,
             },
             &manifest,
             FileTimestamps::default(),
@@ -983,6 +1061,7 @@ mod tests {
             WriterDestination::Path {
                 temp: temp.clone(),
                 final_path: final_path.clone(),
+                fresh: true,
             },
             &manifest,
             FileTimestamps::default(),

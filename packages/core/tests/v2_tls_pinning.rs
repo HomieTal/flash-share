@@ -139,6 +139,7 @@ async fn start_tls_server_with_web(identity: &Identity, web: WebConfig) -> TestS
             pin: None,
             verify_checksums: true,
             event_tx,
+            resume_db: None,
         }),
         web,
         stop_rx,
