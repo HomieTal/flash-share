@@ -5,7 +5,7 @@
 //! to the classic whole-file upload.
 
 use flash_share::chunk::send::{
-    send_file_chunked, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest,
+    send_file_chunked, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest, PauseGate,
 };
 use flash_share::chunk::{ChunkManifest, FileIdentity, MIN_CHUNK_SIZE};
 use flash_share::http::client::LsHttpClientV2;
@@ -1763,6 +1763,7 @@ async fn sender_engine_sends_a_file_end_to_end() {
             file: file_dto("file-a", LEN),
             progress: Some((progress.clone(), 0)),
             retries: None,
+            pause: PauseGate::new(),
         },
         ChunkSendOptions {
             chunk_size: CHUNK,
@@ -1838,6 +1839,7 @@ async fn idle_worker_slots_retire_when_the_pool_completes() {
                 file: file_dto("file-a", LEN),
                 progress: None,
                 retries: None,
+                pause: PauseGate::new(),
             },
             ChunkSendOptions {
                 chunk_size: CHUNK,
@@ -1987,6 +1989,7 @@ async fn severed_chunk_request_is_retried_and_the_transfer_completes() {
                 file: file_dto("file-a", LEN),
                 progress: None,
                 retries: Some(retries.clone()),
+                pause: PauseGate::new(),
             },
             ChunkSendOptions {
                 chunk_size: CHUNK,
@@ -2056,6 +2059,7 @@ async fn sender_engine_falls_back_when_the_manifest_is_rejected() {
             file: file_dto("file-a", LEN),
             progress: None,
             retries: None,
+            pause: PauseGate::new(),
         },
         ChunkSendOptions {
             chunk_size: MIN_CHUNK_SIZE,
@@ -2133,6 +2137,7 @@ async fn sender_engine_refuses_a_mismatched_chunk_size() {
             file: file_dto("file-a", LEN),
             progress: None,
             retries: None,
+            pause: PauseGate::new(),
         },
         ChunkSendOptions {
             chunk_size: 4 * 1024 * 1024,
@@ -2365,4 +2370,108 @@ async fn persisted_resume_survives_a_receiver_restart() {
         "byte-for-byte delivery across the restart"
     );
     assert_no_temp_files(&save_dir);
+}
+
+/// Stage 7 end to end: a paused sender claims nothing new — progress stays
+/// at zero even though the manifest was already accepted — and resuming
+/// finishes the transfer byte-for-byte. Pause is purely local: the
+/// protocol and the receiver need no change.
+#[tokio::test]
+async fn paused_send_stalls_until_resumed_and_completes() {
+    const LEN: u64 = 256 * 1024;
+    const CHUNK: u64 = 64 * 1024; // 4 chunks: plenty of room to stall
+
+    let server = start_server(false).await;
+    let port = server.port;
+    let client = LsHttpClientV2::try_new_without_cert().unwrap();
+
+    let source_dir = std::env::temp_dir().join(format!("flash-share-src-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&source_dir).await.unwrap();
+    let source = source_dir.join("source.bin");
+    tokio::fs::write(&source, patterned_bytes(0, LEN))
+        .await
+        .unwrap();
+
+    let prepared = prepare(
+        &client,
+        &server,
+        &[file_dto("file-a", LEN)],
+        Some(CHUNK),
+    )
+    .await;
+    let token = prepared.files["file-a"].clone();
+
+    let progress = Arc::new(AtomicU64::new(0));
+    let gate = PauseGate::new();
+    gate.pause(); // the user hits pause before the first chunk
+
+    let send = tokio::spawn({
+        let client = client.clone_ref();
+        let session_id = prepared.session_id.clone();
+        let path = source.clone();
+        let progress = progress.clone();
+        let gate = gate.clone();
+        async move {
+            send_file_chunked(
+                &client,
+                ChunkSendRequest {
+                    protocol: ProtocolType::Http,
+                    host: "127.0.0.1".to_string(),
+                    port,
+                    public_key: None,
+                    session_id,
+                    file_id: "file-a".to_string(),
+                    token,
+                    path,
+                    file: file_dto("file-a", LEN),
+                    progress: Some((progress, 0)),
+                    retries: None,
+                    pause: gate,
+                },
+                ChunkSendOptions {
+                    chunk_size: CHUNK,
+                    ..ChunkSendOptions::default()
+                },
+                CancellationToken::new(),
+            )
+            .await
+        }
+    });
+
+    // Well past the time a 256 KiB file would normally be done: the pause
+    // must have held every worker before the first claim.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        progress.load(Ordering::Relaxed),
+        0,
+        "a paused sender must not verify chunks"
+    );
+    assert!(
+        !server.save_dir.join("file-a").exists(),
+        "a paused sender must not publish"
+    );
+
+    gate.resume();
+    let outcome = tokio::time::timeout(Duration::from_secs(30), send)
+        .await
+        .expect("the resumed send must finish")
+        .expect("send task");
+    assert_eq!(outcome, ChunkSendOutcome::Completed);
+
+    assert_eq!(
+        progress.load(Ordering::Relaxed),
+        LEN,
+        "progress must reach the file size after resume"
+    );
+    let published = tokio::fs::read(server.save_dir.join("file-a"))
+        .await
+        .expect("published file");
+    assert_eq!(
+        published,
+        patterned_bytes(0, LEN),
+        "byte-for-byte delivery across the pause"
+    );
+    assert_no_temp_files(&server.save_dir);
+
+    tokio::fs::remove_dir_all(&source_dir).await.ok();
 }

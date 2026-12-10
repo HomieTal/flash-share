@@ -99,6 +99,103 @@ pub struct ChunkSendRequest {
     /// per-chunk retry, so a UI can show "retrying" without parsing logs.
     /// Exhausted budgets are *not* counted here — they end the transfer.
     pub retries: Option<Arc<AtomicU64>>,
+    /// Cooperative pause switch (Stage 7). Workers check it before claiming
+    /// the next chunk: while paused the pool stops claiming new work,
+    /// in-flight chunks finish, and resuming continues exactly where the
+    /// transfer stopped. A fresh gate is unpaused, so callers that do not
+    /// need pause are unaffected.
+    pub pause: PauseGate,
+}
+
+/// Cooperative pause switch for one chunked send.
+///
+/// Cloneable so the layer that drives the transfer (CLI, Flutter UI) keeps a
+/// handle while the request carries another into the worker pool. Built on a
+/// `watch` channel: a resume that happens before a worker even looks is
+/// never lost, and every waiting worker wakes at once.
+#[derive(Clone)]
+pub struct PauseGate {
+    state: Arc<tokio::sync::watch::Sender<bool>>,
+    /// Keeps the channel open: `send` fails while no receiver exists, and
+    /// `pause()` must land even before the first worker subscribes.
+    _alive: tokio::sync::watch::Receiver<bool>,
+}
+
+impl PauseGate {
+    /// A gate in the running state (nothing is paused).
+    pub fn new() -> Self {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        Self {
+            state: Arc::new(tx),
+            _alive: rx,
+        }
+    }
+
+    /// Stops workers from claiming new chunks (already-claimed chunks
+    /// finish first — the pause is graceful, never mid-request).
+    pub fn pause(&self) {
+        let _ = self.state.send(true);
+    }
+
+    /// Lets the pool continue from where it stopped.
+    pub fn resume(&self) {
+        let _ = self.state.send(false);
+    }
+
+    /// Current state, for UIs and tests.
+    pub fn is_paused(&self) -> bool {
+        *self.state.borrow()
+    }
+
+    fn waiter(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.state.subscribe()
+    }
+}
+
+impl Default for PauseGate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for PauseGate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PauseGate")
+            .field("paused", &self.is_paused())
+            .finish()
+    }
+}
+
+/// Blocks while `gate` is paused; returns `false` if the send was cancelled
+/// first (the caller must exit), `true` when claiming may proceed.
+///
+/// The poll tick exists for one race: a worker that fails an in-flight chunk
+/// while others wait can abort the pool, and a paused worker must notice
+/// that within a tick instead of waiting for a resume that may never come.
+async fn wait_while_paused(
+    gate: &PauseGate,
+    cancel: &CancellationToken,
+    aborted: &AtomicBool,
+) -> bool {
+    let mut rx = gate.waiter();
+    loop {
+        if aborted.load(Ordering::Relaxed) {
+            return true; // the caller's loop re-checks `aborted` and exits
+        }
+        if !*rx.borrow_and_update() {
+            return true;
+        }
+        tokio::select! {
+            changed = rx.changed() => {
+                if changed.is_err() {
+                    return true; // gate dropped: keep running
+                }
+            }
+            _ = cancel.cancelled() => return false,
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
+    }
 }
 
 /// Result of [`send_file_chunked`].
@@ -443,6 +540,16 @@ async fn worker(
             return WorkerExit::Complete;
         }
 
+        // Cooperative pause (Stage 7): no new chunk is claimed while the
+        // gate is closed; a chunk already in flight finishes first and
+        // resuming continues from the next claim.
+        if !wait_while_paused(&request.pause, &cancel, &shared.aborted).await {
+            return WorkerExit::Cancelled;
+        }
+        if shared.aborted.load(Ordering::Relaxed) {
+            return WorkerExit::Complete;
+        }
+
         // Respect the current concurrency limit: slots above it idle until
         // the adaptive rule grows the pool — but they must still retire as
         // soon as the file is done, because growth is opportunistic and
@@ -724,5 +831,133 @@ mod tests {
         adaptive.on_success(fast());
         adaptive.on_success(fast());
         assert_eq!(adaptive.limit(), 1);
+    }
+
+    // --- pause gate (Stage 7) --------------------------------------------
+
+    #[test]
+    fn gate_starts_open_and_pause_resume_roundtrips() {
+        let gate = PauseGate::new();
+        assert!(!gate.is_paused(), "a fresh gate must be running");
+        gate.pause();
+        assert!(gate.is_paused());
+        // Clones observe and control the same state.
+        let clone = gate.clone();
+        assert!(clone.is_paused());
+        clone.resume();
+        assert!(!gate.is_paused());
+    }
+
+    #[tokio::test]
+    async fn a_paused_wait_blocks_until_resume() {
+        let gate = PauseGate::new();
+        gate.pause();
+        let cancel = CancellationToken::new();
+        let waiter = tokio::spawn(async move {
+            let aborted = AtomicBool::new(false);
+            wait_while_paused(&gate, &cancel, &aborted).await
+        });
+
+        // Still paused: the worker must not proceed.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(75), waiter)
+                .await
+                .is_err(),
+            "a paused gate must hold the worker"
+        );
+    }
+
+    #[tokio::test]
+    async fn resume_releases_a_waiting_worker() {
+        let gate = PauseGate::new();
+        gate.pause();
+        let cancel = CancellationToken::new();
+        let waiter = tokio::spawn({
+            let gate = gate.clone();
+            async move {
+                let aborted = AtomicBool::new(false);
+                wait_while_paused(&gate, &cancel, &aborted).await
+            }
+        });
+
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        gate.resume();
+        let proceeded = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("resume must release the worker")
+            .expect("wait task");
+        assert!(proceeded, "after resume the worker may claim chunks");
+    }
+
+    #[tokio::test]
+    async fn cancel_interrupts_a_paused_wait() {
+        let gate = PauseGate::new();
+        gate.pause();
+        let cancel = CancellationToken::new();
+        let cancel_for_wait = cancel.clone();
+        let waiter = tokio::spawn({
+            let gate = gate.clone();
+            async move {
+                let aborted = AtomicBool::new(false);
+                wait_while_paused(&gate, &cancel_for_wait, &aborted).await
+            }
+        });
+
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        cancel.cancel(); // no resume: cancellation alone must free the worker
+        let proceeded = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("cancel must release the worker")
+            .expect("wait task");
+        assert!(!proceeded, "cancellation must exit as cancelled");
+    }
+
+    #[tokio::test]
+    async fn an_abort_while_paused_frees_the_worker() {
+        // A failed in-flight chunk can abort the pool while other workers
+        // sit paused; they must notice instead of waiting for a resume that
+        // may never come.
+        let gate = PauseGate::new();
+        gate.pause();
+        let cancel = CancellationToken::new();
+        let aborted = Arc::new(AtomicBool::new(false));
+        let flag = aborted.clone();
+        let waiter = tokio::spawn({
+            let gate = gate.clone();
+            async move {
+                let proceeded = wait_while_paused(&gate, &cancel, &flag).await;
+                (proceeded, flag)
+            }
+        });
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        aborted.store(true, Ordering::Relaxed);
+        let (proceeded, _) = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("an abort must release the worker")
+            .expect("wait task");
+        assert!(proceeded, "aborting proceeds so the loop can retire");
+    }
+
+    #[tokio::test]
+    async fn pause_before_any_subscriber_still_lands() {
+        // No worker has subscribed yet when the user hits pause — the send
+        // must still be held (this is why the gate keeps a receiver alive).
+        let gate = PauseGate::new();
+        gate.pause();
+        let cancel = CancellationToken::new();
+        let waiter = tokio::spawn({
+            let gate = gate.clone();
+            async move {
+                let aborted = AtomicBool::new(false);
+                wait_while_paused(&gate, &cancel, &aborted).await
+            }
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(75), waiter)
+                .await
+                .is_err(),
+            "a pause set before any worker subscribed must still hold"
+        );
     }
 }

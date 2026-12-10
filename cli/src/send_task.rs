@@ -6,7 +6,7 @@ use crate::util;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use flash_share::chunk::send::{
-    send_file_chunked, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest,
+    send_file_chunked, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest, PauseGate,
 };
 use flash_share::chunk::DEFAULT_CHUNK_SIZE;
 use flash_share::discovery::StatefulDevice;
@@ -271,6 +271,7 @@ async fn send_inner(
                 file: file.clone(),
                 progress: Some((progress.clone(), sent_bytes)),
                 retries: Some(file_retries.clone()),
+                pause: PauseGate::new(),
             };
             let outcome = send_file_chunked(
                 &client,

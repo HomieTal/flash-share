@@ -40,5 +40,5 @@ pub use scheduler::{
 #[cfg(feature = "http")]
 pub use send::{
     AdaptiveConcurrency, ChunkSendOptions, ChunkSendOutcome, ChunkSendRequest, DEFAULT_MAX_WORKERS,
-    MAX_FILE_ATTEMPTS, send_file_chunked,
+    MAX_FILE_ATTEMPTS, PauseGate, send_file_chunked,
 };
