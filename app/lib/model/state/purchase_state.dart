@@ -19,7 +19,8 @@ enum PurchaseItem {
   donate50(
     androidId: 'flash_share_android_donate_50',
     iosId: 'flash_share_ios_donate_50',
-  );
+  )
+  ;
 
   const PurchaseItem({
     required this.androidId,
