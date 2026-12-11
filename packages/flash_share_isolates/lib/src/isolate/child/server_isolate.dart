@@ -44,11 +44,16 @@ class HttpServerStartTask implements BaseHttpServerTask {
   /// application instance request this one to show itself. `null` disables it.
   final String? showToken;
 
+  /// Path of the SQLite file persisting chunk-resume state across restarts
+  /// (receiver side). `null` disables persistence.
+  final String? resumeDb;
+
   HttpServerStartTask({
     required this.pin,
     required this.verifyChecksums,
     required this.web,
     required this.showToken,
+    required this.resumeDb,
   });
 }
 
@@ -427,6 +432,7 @@ Future<void> setupHttpServerIsolate(
                   verifyChecksums: startTask.verifyChecksums,
                   web: startTask.web,
                   showToken: startTask.showToken,
+                  resumeDb: startTask.resumeDb,
                 );
           } catch (e) {
             // Starting failed (e.g. the port is already in use).

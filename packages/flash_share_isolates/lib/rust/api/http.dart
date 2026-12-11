@@ -3,12 +3,12 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
-import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'package:flash_share_isolates/rust/api/cancel.dart';
 import 'package:flash_share_isolates/rust/api/model.dart';
 import 'package:flash_share_isolates/rust/api/stream.dart';
 import 'package:flash_share_isolates/rust/frb_generated.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
 part 'http.freezed.dart';
 

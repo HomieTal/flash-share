@@ -7,6 +7,7 @@ import 'package:flash_share_isolates/src/isolate/child/http_provider.dart';
 import 'package:flash_share_isolates/src/isolate/child/main.dart';
 import 'package:flash_share_isolates/src/isolate/dto/send_to_isolate_data.dart';
 import 'package:flash_share_isolates/src/task/upload/http_upload.dart';
+import 'package:flash_share_isolates/src/task/upload/pause_gate.dart';
 import 'package:flash_share_isolates/util/android_channel.dart';
 import 'package:flash_share_isolates/util/rust.dart';
 import 'package:pool/pool.dart';
@@ -63,6 +64,18 @@ class HttpUploadCancelTask implements BaseHttpUploadTask {
   HttpUploadCancelTask({required this.taskId});
 }
 
+/// Pauses or resumes the file loop of a running [HttpUploadFilesTask].
+///
+/// The file that is currently in flight finishes gracefully; no new file is
+/// started while [paused] is true. Purely local: nothing is sent to the
+/// receiver.
+class HttpUploadPauseTask implements BaseHttpUploadTask {
+  final int taskId;
+  final bool paused;
+
+  HttpUploadPauseTask({required this.taskId, required this.paused});
+}
+
 /// A message sent from the upload isolate to the main isolate
 /// reporting the state of a single file of a [HttpUploadFilesTask].
 sealed class HttpUploadEvent {
@@ -105,6 +118,10 @@ class HttpUploadFileFailedEvent extends HttpUploadEvent {
 /// Task ID -> CancelToken
 final _cancelTokenProvider = Provider((ref) => <int, RsCancellationToken>{});
 
+/// Map of pause gates for each task.
+/// Task ID -> PauseGate
+final _pauseGateProvider = Provider((ref) => <int, PauseGate>{});
+
 Future<void> setupHttpUploadIsolate(
   Stream<SendToIsolateData<IsolateTask<BaseHttpUploadTask>>> receiveFromMain,
   void Function(IsolateTaskStreamResult<HttpUploadEvent>) sendToMain,
@@ -133,7 +150,17 @@ Future<void> setupHttpUploadIsolate(
           cancelToken?.cancel();
           ref.read(_cancelTokenProvider).remove(task.taskId);
           return;
+        case HttpUploadPauseTask task:
+          // Registered before the files handler's first await (message order),
+          // so a pause that races the task start is not lost.
+          final gate = ref.read(_pauseGateProvider).putIfAbsent(task.taskId, () => PauseGate());
+          gate.paused = task.paused;
+          return;
       }
+
+      // Registered before the first await: a pause message dispatched right
+      // after the task message then finds this gate.
+      ref.read(_pauseGateProvider).putIfAbsent(task.id, () => PauseGate());
 
       // One client for the whole task: pinned to the receiver, so no file
       // content can be streamed to a different peer, and shared by all files
@@ -144,9 +171,21 @@ Future<void> setupHttpUploadIsolate(
       ref.read(_cancelTokenProvider).putIfAbsent(task.id, () => cancelToken);
       try {
         await Pool(_concurrency).forEach<HttpUploadFile, void>(uploadTask.files, (file) async {
-          if (!ref.read(_cancelTokenProvider).containsKey(task.id)) {
+          bool isCanceled() => !ref.read(_cancelTokenProvider).containsKey(task.id);
+          if (isCanceled()) {
             // the task was canceled, do not upload the remaining files
             return;
+          }
+
+          // Session-level pause: the files that are in flight finish
+          // gracefully, queued files wait here before they are announced as
+          // started.
+          final gate = ref.read(_pauseGateProvider)[task.id];
+          if (gate != null) {
+            await gate.waitWhilePaused(isCanceled: isCanceled);
+            if (isCanceled()) {
+              return;
+            }
           }
 
           sendToMain(
@@ -161,6 +200,15 @@ Future<void> setupHttpUploadIsolate(
             final isContentUri = filePath?.startsWith('content://') ?? false;
 
             for (var attempt = 1; ; attempt++) {
+              // Also hold between checksum-mismatch retries, so a pause is
+              // not undone by an automatic re-send.
+              if (gate != null) {
+                await gate.waitWhilePaused(isCanceled: isCanceled);
+                if (isCanceled()) {
+                  return;
+                }
+              }
+
               // The file descriptor is consumed by the upload, so a fresh one
               // is needed for every attempt.
               final fileDescriptor = isContentUri ? await getFileDescriptorAndroid(uri: filePath!) : null;
@@ -227,6 +275,7 @@ Future<void> setupHttpUploadIsolate(
         );
       } finally {
         ref.read(_cancelTokenProvider).remove(task.id);
+        ref.read(_pauseGateProvider).remove(task.id);
       }
     },
   );

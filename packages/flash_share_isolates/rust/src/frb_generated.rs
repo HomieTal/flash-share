@@ -3364,6 +3364,7 @@ fn wire__crate__api__server__start_server_impl(
             let api_verify_checksums = <bool>::sse_decode(&mut deserializer);
             let api_web = <crate::api::server::WebParams>::sse_decode(&mut deserializer);
             let api_show_token = <Option<String>>::sse_decode(&mut deserializer);
+            let api_resume_db = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -3380,6 +3381,7 @@ fn wire__crate__api__server__start_server_impl(
                             api_verify_checksums,
                             api_web,
                             api_show_token,
+                            api_resume_db,
                         )
                         .await?;
                         Ok(output_ok)

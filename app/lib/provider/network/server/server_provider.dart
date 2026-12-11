@@ -17,9 +17,20 @@ import 'package:flash_share_isolates/model/dto/multicast_dto.dart';
 import 'package:flash_share_isolates/rust/api/server.dart' show WebI18n, WebMode, WebParams;
 import 'package:flash_share_isolates/util/rust.dart';
 import 'package:logging/logging.dart';
+import 'package:path_provider/path_provider.dart' as path_provider;
 import 'package:refena_flutter/refena_flutter.dart';
 
 final _logger = Logger('Server');
+
+/// Path of the SQLite file that persists chunk-resume state across restarts
+/// (receiver side, Stage 6). Lives in the app-support directory so it
+/// survives restarts; the Rust side disables persistence with a warning if
+/// the file cannot be opened, so a failure here never blocks the server.
+Future<String> _resumeDbPath() async {
+  final dir = await path_provider.getApplicationSupportDirectory();
+  await dir.create(recursive: true);
+  return '${dir.path}${Platform.pathSeparator}resume.db';
+}
 
 /// This provider runs the server and provides the current server state.
 /// It is a singleton provider, so only one server can be running at a time.
@@ -143,6 +154,7 @@ class ServerService extends Notifier<ServerState?> {
     // A custom error-403.html replaces the built-in 403 page even while no web
     // share is active; client certificates stay mandatory in that mode.
     final customWebPages = await loadCustomWebPages();
+    final resumeDb = await _resumeDbPath();
     final events = ref
         .redux(parentIsolateProvider)
         .dispatchTakeResult(
@@ -179,6 +191,7 @@ class ServerService extends Notifier<ServerState?> {
               pages: customWebPages,
             ),
             showToken: settings.showToken,
+            resumeDb: resumeDb,
           ),
         );
 

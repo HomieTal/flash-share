@@ -694,6 +694,19 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       ),
     );
 
+    // The session may have been paused before this task was registered;
+    // apply the current pause state to the fresh task so the gate is not lost.
+    if (state[sessionId]?.paused == true) {
+      ref
+          .redux(parentIsolateProvider)
+          .dispatch(
+            IsolateHttpUploadPauseAction(
+              taskId: taskResult.taskId,
+              paused: true,
+            ),
+          );
+    }
+
     try {
       await for (final event in taskResult.events) {
         switch (event) {
@@ -783,6 +796,37 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
 
     // finally, close session locally
     closeSession(sessionId);
+  }
+
+  /// Pauses the upload loop of this session: the file that is currently in
+  /// flight finishes gracefully, no new file is started until [resumeSession].
+  /// Purely local — the receiver is not notified and keeps its session open.
+  void pauseSession(String sessionId) => _setPaused(sessionId, true);
+
+  /// Resumes a session paused via [pauseSession].
+  void resumeSession(String sessionId) => _setPaused(sessionId, false);
+
+  void _setPaused(String sessionId, bool paused) {
+    final sessionState = state[sessionId];
+    if (sessionState == null || sessionState.status != SessionStatus.sending || sessionState.paused == paused) {
+      return;
+    }
+
+    state = state.updateSession(
+      sessionId: sessionId,
+      state: (s) => s?.copyWith(paused: paused),
+    );
+
+    for (final task in sessionState.sendingTasks ?? <SendingTask>[]) {
+      ref
+          .redux(parentIsolateProvider)
+          .dispatch(
+            IsolateHttpUploadPauseAction(
+              taskId: task.taskId,
+              paused: paused,
+            ),
+          );
+    }
   }
 
   /// Tells [target] that its session [remoteSessionId] is canceled.

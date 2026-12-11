@@ -347,6 +347,42 @@ class IsolateHttpUploadCancelAction extends ReduxAction<IsolateController, Paren
   }
 }
 
+/// Pauses or resumes the file loop of a running upload task.
+///
+/// Pause is purely local: the in-flight file finishes gracefully and no new
+/// file is started until the gate is opened again.
+class IsolateHttpUploadPauseAction extends ReduxAction<IsolateController, ParentIsolateState> {
+  final int taskId;
+  final bool paused;
+
+  IsolateHttpUploadPauseAction({
+    required this.taskId,
+    required this.paused,
+  });
+
+  @override
+  ParentIsolateState reduce() {
+    final connection = state.httpUpload;
+    if (connection == null) {
+      throw StateError('httpUpload is not initialized');
+    }
+
+    connection.sendToIsolate(
+      SendToIsolateData(
+        syncState: null,
+        data: IsolateTask(
+          data: HttpUploadPauseTask(
+            taskId: taskId,
+            paused: paused,
+          ),
+        ),
+      ),
+    );
+
+    return state;
+  }
+}
+
 /// Starts the HTTP server and returns the stream of server events.
 /// The stream ends when the server is stopped via [IsolateHttpServerStopAction].
 class IsolateHttpServerStartAction extends ReduxActionWithResult<IsolateController, ParentIsolateState, Stream<HttpServerEvent>> {
@@ -364,11 +400,16 @@ class IsolateHttpServerStartAction extends ReduxActionWithResult<IsolateControll
   /// application instance request this one to show itself. `null` disables it.
   final String? showToken;
 
+  /// Path of the SQLite file persisting chunk-resume state across restarts
+  /// (receiver side). `null` disables persistence.
+  final String? resumeDb;
+
   IsolateHttpServerStartAction({
     required this.pin,
     required this.verifyChecksums,
     required this.web,
     required this.showToken,
+    required this.resumeDb,
   });
 
   @override
@@ -386,6 +427,7 @@ class IsolateHttpServerStartAction extends ReduxActionWithResult<IsolateControll
           verifyChecksums: verifyChecksums,
           web: web,
           showToken: showToken,
+          resumeDb: resumeDb,
         ),
       ),
     );

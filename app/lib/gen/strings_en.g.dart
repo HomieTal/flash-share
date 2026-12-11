@@ -153,6 +153,12 @@ class Translations$general$en {
   /// en: 'Open'
   String get open => 'Open';
 
+  /// en: 'Pause'
+  String get pause => 'Pause';
+
+  /// en: 'Paused'
+  String get paused => 'Paused';
+
   /// en: 'Queue'
   String get queue => 'Queue';
 
@@ -170,6 +176,9 @@ class Translations$general$en {
 
   /// en: 'Restart'
   String get restart => 'Restart';
+
+  /// en: 'Resume'
+  String get resume => 'Resume';
 
   /// en: 'Settings'
   String get settings => 'Settings';

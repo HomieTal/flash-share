@@ -226,6 +226,9 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
 
     final status = commonSessionState.status;
 
+    // Session-level pause exists only on the send side.
+    final paused = receiveSession == null && status == SessionStatus.sending && (sendSession?.paused ?? false);
+
     if (status == SessionStatus.sending) {
       // ignore: discarded_futures
       TaskbarHelper.setProgressBar(currBytes, _totalBytes);
@@ -468,9 +471,11 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            status.getLabel(
-                              remainingTime: _remainingTime ?? '-',
-                            ),
+                            paused
+                                ? t.general.paused
+                                : status.getLabel(
+                                    remainingTime: _remainingTime ?? '-',
+                                  ),
                             style: const TextStyle(fontSize: 20),
                           ),
                           const SizedBox(height: 5),
@@ -523,12 +528,24 @@ class _ProgressPageState extends State<ProgressPage> with Refena {
                             children: [
                               TextButton.icon(
                                 style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
-                                onPressed: () {
-                                  setState(() => _advanced = !_advanced);
-                                },
+                                onPressed: () => setState(() => _advanced = !_advanced),
                                 icon: const Icon(Icons.info),
                                 label: Text(_advanced ? t.general.hide : t.general.advanced),
                               ),
+                              if (receiveSession == null && status == SessionStatus.sending)
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
+                                  onPressed: () {
+                                    final notifier = ref.notifier(sendProvider);
+                                    if (paused) {
+                                      notifier.resumeSession(widget.sessionId);
+                                    } else {
+                                      notifier.pauseSession(widget.sessionId);
+                                    }
+                                  },
+                                  icon: Icon(paused ? Icons.play_arrow : Icons.pause),
+                                  label: Text(paused ? t.general.resume : t.general.pause),
+                                ),
                               TextButton.icon(
                                 style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
                                 onPressed: () => _exit(closeSession: true),

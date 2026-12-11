@@ -262,9 +262,11 @@ class MainActivity : FlutterActivity() {
                 return
             }
 
-            // "wt" is write + truncate: the document is new, unless the provider
-            // handed out an existing one instead of creating a second document.
-            val parcelFileDescriptor = contentResolver.openFileDescriptor(documentUri, "wt")
+            // "rwt" is read + write + truncate: the document is new, unless the
+            // provider handed out an existing one instead of creating a second
+            // document. Read access is required because the receiver re-reads
+            // the complete file at finalization to verify its checksum.
+            val parcelFileDescriptor = contentResolver.openFileDescriptor(documentUri, "rwt")
             if (parcelFileDescriptor == null) {
                 result.error("OPEN_FAILED", "The content provider did not return a file descriptor", null)
                 return
@@ -307,9 +309,11 @@ class MainActivity : FlutterActivity() {
         }
 
         try {
-            // "wt" is write + truncate. A document provider may ignore the
-            // truncation, so the writer additionally shortens the file itself.
-            val parcelFileDescriptor = contentResolver.openFileDescriptor(uri, "wt")
+            // "rwt" is read + write + truncate. A document provider may ignore
+            // the truncation, so the writer additionally shortens the file
+            // itself. Read access is required because the receiver re-reads
+            // the complete file at finalization to verify its checksum.
+            val parcelFileDescriptor = contentResolver.openFileDescriptor(uri, "rwt")
             if (parcelFileDescriptor == null) {
                 result.error("OPEN_FAILED", "The content provider did not return a file descriptor", null)
                 return

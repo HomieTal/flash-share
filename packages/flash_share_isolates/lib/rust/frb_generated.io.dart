@@ -7,7 +7,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 import 'package:flash_share_isolates/rust/api/cancel.dart';
 import 'package:flash_share_isolates/rust/api/crypto.dart';
 import 'package:flash_share_isolates/rust/api/discovery.dart';
@@ -20,6 +19,7 @@ import 'package:flash_share_isolates/rust/api/server.dart';
 import 'package:flash_share_isolates/rust/api/stream.dart';
 import 'package:flash_share_isolates/rust/api/webrtc.dart';
 import 'package:flash_share_isolates/rust/frb_generated.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 import 'package:uuid/uuid.dart';
 
 abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {

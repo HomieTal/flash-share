@@ -213,6 +213,9 @@ pub async fn start_server(
     verify_checksums: bool,
     web: WebParams,
     show_token: Option<String>,
+    // Path of the SQLite file that persists chunk-resume state across
+    // restarts (receiver side). `None` disables persistence.
+    resume_db: Option<String>,
 ) -> anyhow::Result<RsHttpServer> {
     // Stop a server left over from before a hot restart (its Dart owner died
     // without calling stop)
@@ -270,7 +273,7 @@ pub async fn start_server(
             pin,
             verify_checksums,
             event_tx,
-            resume_db: None,
+            resume_db: resume_db.map(std::path::PathBuf::from),
         }),
         web_config,
         stop_rx,

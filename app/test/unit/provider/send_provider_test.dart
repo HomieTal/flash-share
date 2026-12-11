@@ -12,6 +12,7 @@ import 'package:flash_share_app/provider/settings_provider.dart';
 import 'package:flash_share_isolates/isolate.dart';
 import 'package:flash_share_isolates/model/device.dart';
 import 'package:flash_share_isolates/model/file_type.dart';
+import 'package:flash_share_isolates/model/session_status.dart';
 import 'package:flash_share_isolates/rust/api/cancel.dart';
 import 'package:flash_share_isolates/rust/api/http.dart';
 import 'package:flash_share_isolates/rust/api/model.dart' show PrepareUploadRequestDto, PrepareUploadResponseDto, ProtocolType;
@@ -141,6 +142,65 @@ void main() {
     expect(ref.read(sendProvider), isEmpty);
     expect(ref.read(fileTransferProvider).getData(), isEmpty);
     expect(client.canceledSessions, ['remote-session']);
+  });
+
+  test('Should ignore pause while the session is not sending', () async {
+    final client = _HttpClient();
+    final ref = RefenaContainer(
+      overrides: [
+        persistenceProvider.overrideWithValue(MockPersistenceService()),
+        settingsProvider.overrideWithNotifier((ref) => _TestSettingsService(MockPersistenceService())),
+        httpProvider.overrideWithBuilder((_) => _HttpClientCollection(client)),
+        deviceFullInfoProvider.overrideWithBuilder((_) => _createDevice(fingerprint: 'self')),
+        parentIsolateProvider.overrideWithReducer(
+          notifier: (_) => IsolateController(initialState: ParentIsolateState.initial(_SyncState())),
+          reducer: {
+            IsolateDiscoveryReportOutboundAction: null,
+          },
+        ),
+      ],
+    );
+    addTearDown(ref.disposeContainer);
+
+    final session = ref
+        .notifier(sendProvider)
+        .startSession(
+          target: _createDevice(fingerprint: 'target'),
+          files: [
+            const CrossFile(
+              name: 'a.txt',
+              fileType: FileType.text,
+              size: 1,
+              thumbnail: null,
+              asset: null,
+              path: null,
+              bytes: [97],
+              lastModified: null,
+              lastAccessed: null,
+            ),
+          ],
+          background: true,
+        );
+
+    await client.prepareUploadCalled.future;
+    final sessionId = ref.read(sendProvider).keys.single;
+    expect(ref.read(sendProvider)[sessionId]!.status, SessionStatus.waiting);
+
+    // Pausing before the session is sending must be a no-op: no state change
+    // and no pause action dispatched to the isolate.
+    ref.notifier(sendProvider).pauseSession(sessionId);
+    expect(ref.read(sendProvider)[sessionId]!.paused, isFalse);
+
+    ref.notifier(sendProvider).cancelSession(sessionId);
+    client.prepareUploadResponse.complete(
+      const PrepareUploadResult(
+        statusCode: 200,
+        response: PrepareUploadResponseDto(sessionId: 'remote-session', files: {'file-id': 'token'}),
+      ),
+    );
+    await session;
+
+    expect(ref.read(sendProvider), isEmpty);
   });
 
   for (final text in ['Hello, 你好 👋', 'a' * 16384, 'a' * 105000, '中' * 6000]) {
