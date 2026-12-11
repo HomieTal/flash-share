@@ -41,8 +41,10 @@ Six capabilities are integrated into one system:
 * **The engine core is transport- and UI-independent.** `chunk/manifest.rs`
   and `chunk/scheduler.rs` are pure state machines with no I/O; the HTTP
   sender driver (`chunk/send.rs`), the HTTP receiver
-  (`http/server/common/chunk_receive.rs`) and the future Flutter UI all
-  build on them.
+  (`http/server/common/chunk_receive.rs`) and the UIs (CLI, Flutter) all
+  build on them. The Flutter app currently sends through the classic
+  whole-file path with a session-level pause; the chunk engine itself is
+  driven by the CLI (see `RESUME_AND_RECOVERY.md` for the pause layers).
 * **Hashes, not trust.** Every chunk is BLAKE3-verified on arrival; a
   corrupt chunk is discarded (stays unverified) and simply re-sent. The
   whole file is BLAKE3-verified again at finalize.
@@ -169,12 +171,22 @@ Implemented in `http/client/v2.rs` (wire methods) and `chunk/send.rs`
    errors all feed `mark_failed`, which applies exponential backoff with
    ±20 % jitter (`250 ms` base, doubling, capped at `10 s`, 5 retries per
    cycle by default) and re-queues only that chunk. Exhausted chunks abort
-   the attempt with a precise error.
-5. **Final gate** — `complete` succeeds only when the receiver's whole-file
+   the attempt with a precise error. Every *scheduled* retry also
+   increments a caller-supplied counter (`ChunkSendRequest.retries`), so
+   the CLI/UI can show "retrying" without parsing logs — exhausted budgets
+   are not counted there, they end the transfer.
+5. **Cooperative pause** — `ChunkSendRequest.pause` carries a `PauseGate`
+   (a `watch`-channel switch). Workers check it before claiming the next
+   chunk: while paused, nothing new is claimed, in-flight chunks finish
+   gracefully, and a resume continues at exactly the stopped chunk. A
+   pause that lands before any worker subscribes is never lost. Pause is
+   purely local — no wire message exists for it (see
+   `RESUME_AND_RECOVERY.md`).
+6. **Final gate** — `complete` succeeds only when the receiver's whole-file
    hash matched. A `verified=false` answer means the receiver reset the
    file; the driver re-runs manifest → chunks → complete, bounded to
    `MAX_FILE_ATTEMPTS = 3` to match the receiver's own attempt bound.
-6. **Progress** — cumulative session bytes are reported as chunks verify
+7. **Progress** — cumulative session bytes are reported as chunks verify
    (max-merged so concurrent workers never move the total backwards), and
    reach exactly the file size only after the final verification passes.
 
@@ -225,3 +237,12 @@ No path loads a full file into RAM at any point.
   finish), sender fallback on rejection, sender chunk-size mismatch
   refusal, a 100 MB parallel transfer verified by whole-file re-hash, and
   an `#[ignore]`d 1 GB run for manual benchmarks.
+* **Resilience** (Stage 5–7): a TCP proxy that severs one mid-flight chunk
+  request (the transfer completes via per-chunk retry), a subprocess
+  receiver killed mid-transfer whose second instance restores temp +
+  bitmap from SQLite and finishes byte-for-byte (`persisted_resume_survives_
+  a_receiver_restart`), and a paused send that must not publish until
+  resumed, then delivers byte-for-byte across the pause.
+* **Benchmark** (`#[ignore]`d `bench_chunk_engine_throughput`): 1 KiB /
+  100 MiB / 1 GiB (10 GiB with `FLASH_SHARE_BENCH_10G=1`), single worker
+  vs. the adaptive pool — see `PERFORMANCE.md`.

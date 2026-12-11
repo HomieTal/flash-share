@@ -219,3 +219,40 @@ POST /api/flash_share/v2/upload/chunk?sessionId=s&fileId=file-a&token=t&index=0&
 POST /api/flash_share/v2/upload/complete?sessionId=s&fileId=file-a&token=t
 → 200 {"verified":true}
 ```
+
+## Related surface: WebRTC data-channel framing
+
+The WebRTC path (LAN + relay fallback) multiplexes the same logical
+messages — control JSON and raw file bytes — over one data channel. Its
+frame codec (`packages/core/src/webrtc/frame.rs`) is documented here
+because it is part of the transfer wire contract:
+
+```
+frame = [kind:u8][length:u32 big-endian][payload]
+```
+
+| Kind | Value | Payload |
+| --- | --- | --- |
+| `Control` | 1 | one piece of a JSON control message |
+| `Data` | 2 | raw file bytes (a slice of the current file) |
+| `EndOfControl` | 3 | empty — the preceding control message is complete |
+| `EndOfFile` | 4 | empty — the current file is complete |
+| `EndOfStream` | 5 | empty — all files of the session are complete |
+
+Rules:
+
+* A control message may span several `Control` pieces (≤ 16 KiB each) and
+  is assembled until `EndOfControl`. File bytes are **never** buffered for
+  reassembly: `Data` pieces pass straight through to the sink, so memory
+  stays bounded regardless of file size.
+* `EndOfFile` is emitted after each successfully delivered file and
+  `EndOfStream` after the last one; the receiver acknowledges a file only
+  after it has dropped that file's state, so the sender can never deadlock
+  waiting for an ack that the receiver cannot send.
+* Any structural violation (truncated header, length mismatch, unknown
+  kind, data inside an open control message, `EndOfStream` while a file is
+  open) is a *desync*: it is surfaced to the reader as a `FrameError`
+  instead of being silently resynchronized, because after a desync no
+  byte boundary can be trusted.
+* Pin/nonce/verify handshake messages travel as `Control` frames —
+  identical JSON to the HTTP surface, only the framing differs.

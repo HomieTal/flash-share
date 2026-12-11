@@ -223,6 +223,17 @@ Directories are collected recursively. Their selected root names and nested path
 are preserved on the receiver. Empty directories are not sent because Flash Share
 transfers file entries rather than directory entries.
 
+## Documentation
+
+Design notes for the transfer stack live in [`docs/`](docs/):
+
+| Document | Covers |
+| --- | --- |
+| [`CHUNK_ENGINE.md`](docs/CHUNK_ENGINE.md) | chunk scheduling, adaptive workers, retries, verification, pause |
+| [`TRANSFER_PROTOCOL.md`](docs/TRANSFER_PROTOCOL.md) | the v2 HTTP wire contract and the WebRTC frame format |
+| [`RESUME_AND_RECOVERY.md`](docs/RESUME_AND_RECOVERY.md) | in-session and persistent resume, cleanup, failure matrix |
+| [`PERFORMANCE.md`](docs/PERFORMANCE.md) | how throughput is measured and the resulting numbers |
+
 ## Contributing
 
 We welcome contributions from anyone interested in helping improve Flash Share. If you'd like to contribute, there are a few ways to get involved:

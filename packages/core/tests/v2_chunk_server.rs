@@ -217,6 +217,24 @@ struct PatternReader {
     len: u64,
 }
 
+/// Streams the deterministic pattern to disk in 1 MiB blocks, so even the
+/// 10 GiB benchmark source never occupies more than one block of RAM.
+async fn write_patterned_file(path: &Path, len: u64) {
+    use tokio::io::AsyncWriteExt as _;
+
+    let mut file = tokio::fs::File::create(path).await.unwrap();
+    let mut reader = PatternReader { position: 0, len };
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let read = reader.read(&mut buf).unwrap();
+        if read == 0 {
+            break;
+        }
+        file.write_all(&buf[..read]).await.unwrap();
+    }
+    file.flush().await.unwrap();
+}
+
 impl Read for PatternReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let remaining = self.len - self.position;
@@ -2474,4 +2492,105 @@ async fn paused_send_stalls_until_resumed_and_completes() {
     assert_no_temp_files(&server.save_dir);
 
     tokio::fs::remove_dir_all(&source_dir).await.ok();
+}
+
+/// Benchmark of the chunk engine end to end (loopback): 1 KiB / 100 MiB /
+/// 1 GiB — plus 10 GiB with `FLASH_SHARE_BENCH_10G=1` — with a single
+/// worker versus the adaptive pool capped at the default of 4. The timing
+/// covers manifest → chunk upload → receiver whole-file BLAKE3 verification
+/// → complete, i.e. everything a real transfer pays.
+///
+/// Run manually with a release build for meaningful numbers:
+/// `cargo test --release --features full --test v2_chunk_server bench_ -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "benchmark: run manually"]
+async fn bench_chunk_engine_throughput() {
+    use flash_share::chunk::send::DEFAULT_MAX_WORKERS;
+    use std::time::Instant;
+
+    const CHUNK: u64 = 4 * 1024 * 1024;
+
+    let mut sizes: Vec<(u64, &'static str)> = vec![
+        (1024, "1 KiB"),
+        (100 * 1024 * 1024, "100 MiB"),
+        (1024 * 1024 * 1024, "1 GiB"),
+    ];
+    if std::env::var_os("FLASH_SHARE_BENCH_10G").is_some() {
+        sizes.push((10 * 1024 * 1024 * 1024, "10 GiB"));
+    }
+
+    let mut rows: Vec<(&'static str, usize, f64, f64)> = Vec::new();
+
+    for (len, label) in sizes {
+        for max_workers in [1usize, DEFAULT_MAX_WORKERS] {
+            let server = start_server(false).await;
+            let client = LsHttpClientV2::try_new_without_cert().unwrap();
+
+            // Streamed to disk in 1 MiB blocks: the source never sits in RAM.
+            let source_dir =
+                std::env::temp_dir().join(format!("flash-share-bench-{}", uuid::Uuid::new_v4()));
+            tokio::fs::create_dir_all(&source_dir).await.unwrap();
+            let source = source_dir.join("source.bin");
+            write_patterned_file(&source, len).await;
+
+            let prepared =
+                prepare(&client, &server, &[file_dto("bench", len)], Some(CHUNK)).await;
+            let token = prepared.files["bench"].clone();
+
+            let started = Instant::now();
+            let outcome = send_file_chunked(
+                &client,
+                ChunkSendRequest {
+                    protocol: ProtocolType::Http,
+                    host: "127.0.0.1".to_string(),
+                    port: server.port,
+                    public_key: None,
+                    session_id: prepared.session_id.clone(),
+                    file_id: "bench".to_string(),
+                    token,
+                    path: source.clone(),
+                    file: file_dto("bench", len),
+                    progress: None,
+                    retries: None,
+                    pause: PauseGate::new(),
+                },
+                ChunkSendOptions {
+                    chunk_size: CHUNK,
+                    max_workers,
+                    ..ChunkSendOptions::default()
+                },
+                CancellationToken::new(),
+            )
+            .await;
+            let elapsed = started.elapsed();
+            assert_eq!(
+                outcome,
+                ChunkSendOutcome::Completed,
+                "{label} with {max_workers} worker(s)"
+            );
+
+            let published = tokio::fs::metadata(server.save_dir.join("bench"))
+                .await
+                .expect("published file");
+            assert_eq!(published.len(), len, "published size for {label}");
+            assert_no_temp_files(&server.save_dir);
+
+            let secs = elapsed.as_secs_f64();
+            rows.push((
+                label,
+                max_workers,
+                secs,
+                (len as f64 / (1024.0 * 1024.0)) / secs,
+            ));
+
+            tokio::fs::remove_dir_all(&source_dir).await.ok();
+        }
+    }
+
+    println!();
+    println!("chunk engine benchmark — loopback, verify_checksums=on, chunk={CHUNK} bytes");
+    println!("{:<9} {:>8} {:>12} {:>14}", "size", "workers", "elapsed(s)", "MiB/s");
+    for (label, workers, secs, mib_s) in rows {
+        println!("{label:<9} {workers:>8} {secs:>12.3} {mib_s:>14.1}");
+    }
 }
