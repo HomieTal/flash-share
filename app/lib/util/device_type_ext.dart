@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_isolates/model/device.dart';
+import 'package:flutter/material.dart';
 
 extension DeviceTypeExt on DeviceType {
   IconData get icon {

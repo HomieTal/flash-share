@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/state/send/send_session_state.dart';
@@ -18,6 +17,7 @@ import 'package:flash_share_app/widget/list_tile/device_list_tile.dart';
 import 'package:flash_share_app/widget/responsive_list_view.dart';
 import 'package:flash_share_isolates/model/device.dart';
 import 'package:flash_share_isolates/model/session_status.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';

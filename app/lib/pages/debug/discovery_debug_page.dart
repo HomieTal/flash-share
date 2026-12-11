@@ -1,11 +1,11 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:flash_share_app/provider/logging/discovery_logs_provider.dart';
 import 'package:flash_share_app/provider/network/nearby_devices_provider.dart';
 import 'package:flash_share_app/util/ui/snackbar.dart';
 import 'package:flash_share_app/widget/copyable_text.dart';
 import 'package:flash_share_app/widget/responsive_list_view.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 final _dateFormat = DateFormat.Hms();

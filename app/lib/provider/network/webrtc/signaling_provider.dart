@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dart_mappable/dart_mappable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flash_share_app/provider/device_info_provider.dart';
 import 'package:flash_share_app/provider/favorites_provider.dart';
 import 'package:flash_share_app/provider/network/nearby_devices_provider.dart';
@@ -14,6 +13,7 @@ import 'package:flash_share_isolates/model/device.dart';
 import 'package:flash_share_isolates/rust/api/crypto.dart' as crypto;
 import 'package:flash_share_isolates/rust/api/model.dart' as rust;
 import 'package:flash_share_isolates/rust/api/webrtc.dart';
+import 'package:flutter/foundation.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 part 'signaling_provider.mapper.dart';

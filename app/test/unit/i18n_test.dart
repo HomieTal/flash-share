@@ -1,5 +1,5 @@
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:test/test.dart';
 
 void main() {

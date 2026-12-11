@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/color_mode.dart';
@@ -24,11 +22,13 @@ import 'package:flash_share_app/widget/dialogs/quick_save_from_favorites_notice.
 import 'package:flash_share_app/widget/dialogs/quick_save_notice.dart';
 import 'package:flash_share_app/widget/dialogs/text_field_tv.dart';
 import 'package:flash_share_app/widget/dialogs/text_field_with_actions.dart';
-import 'package:flash_share_app/widget/labeled_checkbox.dart';
 import 'package:flash_share_app/widget/flash_share_logo.dart';
+import 'package:flash_share_app/widget/labeled_checkbox.dart';
 import 'package:flash_share_app/widget/responsive_list_view.dart';
 import 'package:flash_share_isolates/constants.dart';
 import 'package:flash_share_isolates/model/device.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -606,7 +606,8 @@ class SettingsTab extends StatelessWidget {
               '© ${DateTime.now().year} Echo-devs',
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 80),          ],
+            const SizedBox(height: 80),
+          ],
         );
       },
     );

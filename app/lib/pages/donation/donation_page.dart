@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/state/purchase_state.dart';
 import 'package:flash_share_app/pages/donation/donation_page_vm.dart';
@@ -6,6 +5,7 @@ import 'package:flash_share_app/pages/donation/donation_page_vm.dart';
 import 'package:flash_share_app/provider/purchase_provider.dart';
 // [FOSS_REMOVE_END]
 import 'package:flash_share_app/widget/responsive_list_view.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 class DonationPage extends StatelessWidget {
@@ -94,4 +94,3 @@ class _StoreDonation extends StatelessWidget {
     );
   }
 }
-

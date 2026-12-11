@@ -1,7 +1,7 @@
 import 'package:dart_mappable/dart_mappable.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flash_share_app/util/system_date_time_formatter.dart';
 import 'package:flash_share_isolates/model/file_type.dart';
+import 'package:flutter/widgets.dart';
 
 part 'receive_history_entry.mapper.dart';
 

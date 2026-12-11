@@ -1,11 +1,11 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:flash_share_app/model/cross_file.dart';
 import 'package:flash_share_app/pages/selected_files_page.dart';
 import 'package:flash_share_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:flash_share_isolates/model/file_type.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 class _TestSelection extends SelectedSendingFilesNotifier {

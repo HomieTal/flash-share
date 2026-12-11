@@ -1,10 +1,10 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flash_share_app/gen/assets.gen.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/provider/animation_provider.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
+import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';

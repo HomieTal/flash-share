@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/pages/receive_page.dart';
 import 'package:flash_share_app/provider/network/server/server_provider.dart';
@@ -12,6 +11,7 @@ import 'package:flash_share_app/widget/dialogs/file_name_input_dialog.dart';
 import 'package:flash_share_app/widget/dialogs/quick_actions_dialog.dart';
 import 'package:flash_share_app/widget/responsive_list_view.dart';
 import 'package:flash_share_isolates/util/file_size_helper.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 class ReceiveOptionsPage extends StatelessWidget {

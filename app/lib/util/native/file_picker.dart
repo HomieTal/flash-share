@@ -1,9 +1,6 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/cross_file.dart';
@@ -23,6 +20,9 @@ import 'package:flash_share_app/widget/dialogs/no_permission_dialog.dart';
 import 'package:flash_share_isolates/model/file_type.dart';
 import 'package:flash_share_isolates/util/file_path_helper.dart';
 import 'package:flash_share_isolates/util/sleep.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 import 'package:pasteboard/pasteboard.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -40,8 +40,7 @@ enum FilePickerOption {
   media(Icons.image),
   text(Icons.subject),
   app(Icons.apps),
-  clipboard(Icons.paste)
-  ;
+  clipboard(Icons.paste);
 
   const FilePickerOption(this.icon);
 

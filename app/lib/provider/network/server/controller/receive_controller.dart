@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/model/state/server/receive_session_state.dart';
 import 'package:flash_share_app/model/state/server/receiving_file.dart';
 import 'package:flash_share_app/pages/home_page.dart';
@@ -34,6 +33,8 @@ import 'package:flash_share_isolates/model/session_status.dart';
 import 'package:flash_share_isolates/rust/api/server.dart' show SessionEndReasonV2;
 import 'package:flash_share_isolates/util/rust.dart';
 import 'package:flash_share_isolates/util/transfer_notification.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:refena_flutter/refena_flutter.dart';

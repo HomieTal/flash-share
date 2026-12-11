@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/util/ui/nav_bar_padding.dart';
 import 'package:flash_share_app/widget/responsive_builder.dart';
+import 'package:flutter/material.dart';
 
 class ResponsiveListView extends StatelessWidget {
   static const defaultMaxWidth = 600.0;

@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/state/server/receive_session_state.dart';
@@ -26,6 +24,8 @@ import 'package:flash_share_isolates/model/file_status.dart';
 import 'package:flash_share_isolates/model/session_status.dart';
 import 'package:flash_share_isolates/util/file_size_helper.dart';
 import 'package:flash_share_isolates/util/file_speed_helper.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';

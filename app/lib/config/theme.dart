@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/color_mode.dart';
 import 'package:flash_share_app/provider/device_info_provider.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_app/util/ui/dynamic_colors.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:yaru/yaru.dart' as yaru;
 

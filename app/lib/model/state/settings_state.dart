@@ -1,9 +1,9 @@
 import 'package:dart_mappable/dart_mappable.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/color_mode.dart';
 import 'package:flash_share_app/model/send_mode.dart';
 import 'package:flash_share_isolates/model/device.dart';
+import 'package:flutter/material.dart';
 
 part 'settings_state.mapper.dart';
 

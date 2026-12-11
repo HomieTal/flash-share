@@ -1,7 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/provider/settings_provider.dart';
 import 'package:flash_share_app/util/native/cmd_helper.dart';
@@ -10,6 +8,8 @@ import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_app/widget/custom_icon_button.dart';
 import 'package:flash_share_app/widget/dialogs/not_available_on_platform_dialog.dart';
 import 'package:flash_share_app/widget/responsive_list_view.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 class TroubleshootPage extends StatelessWidget {

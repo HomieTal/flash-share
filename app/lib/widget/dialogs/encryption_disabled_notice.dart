@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_app/widget/dialogs/custom_bottom_sheet.dart';
+import 'package:flutter/material.dart';
 import 'package:routerino/routerino.dart';
 
 class EncryptionDisabledNotice extends StatelessWidget {

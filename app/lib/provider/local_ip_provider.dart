@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flash_share_app/model/state/network_state.dart';
 import 'package:flash_share_app/provider/settings_provider.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_isolates/util/network_interfaces.dart';
+import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:network_info_plus/network_info_plus.dart' as plugin;
 import 'package:refena_flutter/refena_flutter.dart';

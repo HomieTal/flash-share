@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
-import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/provider/device_info_provider.dart';
@@ -14,13 +12,14 @@ import 'package:flash_share_app/widget/dialogs/error_dialog.dart';
 import 'package:flash_share_isolates/model/device.dart';
 import 'package:flash_share_isolates/rust/api/model.dart';
 import 'package:flash_share_isolates/util/rust.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
 enum _InputMode {
   hashtag,
-  ip
-  ;
+  ip;
 
   String get label {
     return switch (this) {

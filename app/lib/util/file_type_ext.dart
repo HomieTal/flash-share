@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_isolates/model/file_type.dart';
+import 'package:flutter/material.dart';
 
 extension FileTypeExt on FileType {
   IconData get icon {

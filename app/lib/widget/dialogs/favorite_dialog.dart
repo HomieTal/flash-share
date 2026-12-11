@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/favorite_device.dart';
@@ -10,6 +9,7 @@ import 'package:flash_share_app/widget/dialogs/error_dialog.dart';
 import 'package:flash_share_app/widget/dialogs/favorite_edit_dialog.dart';
 import 'package:flash_share_isolates/rust/api/model.dart';
 import 'package:flash_share_isolates/util/rust.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 

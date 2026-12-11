@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/util/native/macos_channel.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_isolates/model/session_status.dart';
+import 'package:flutter/material.dart';
 import 'package:windows_taskbar/windows_taskbar.dart';
 
 enum TaskbarIcon { regular, error, success }

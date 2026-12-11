@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/receive_history_entry.dart';
@@ -18,6 +17,7 @@ import 'package:flash_share_app/widget/responsive_list_view.dart';
 import 'package:flash_share_isolates/model/device.dart';
 import 'package:flash_share_isolates/model/session_status.dart';
 import 'package:flash_share_isolates/util/file_size_helper.dart';
+import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
@@ -26,8 +26,7 @@ enum _EntryOption {
   open,
   showInFolder,
   info,
-  delete
-  ;
+  delete;
 
   String get label {
     return switch (this) {

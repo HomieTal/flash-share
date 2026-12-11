@@ -1,10 +1,6 @@
 import 'dart:async';
 
 import 'package:dart_mappable/dart_mappable.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
-import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:flash_share_app/config/refena.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/pages/home_page.dart';
@@ -46,6 +42,10 @@ import 'package:flash_share_isolates/util/logger.dart';
 import 'package:flash_share_isolates/util/rust_init.dart';
 import 'package:flash_share_isolates/util/show_instance.dart';
 import 'package:flash_share_isolates/util/transfer_notification.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:logging/logging.dart';
 import 'package:marionette_flutter/marionette_flutter.dart';
 import 'package:refena_flutter/addons.dart';

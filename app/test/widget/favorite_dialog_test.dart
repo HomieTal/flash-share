@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/favorite_device.dart';
 import 'package:flash_share_app/model/state/settings_state.dart';
@@ -11,6 +9,8 @@ import 'package:flash_share_app/widget/dialogs/favorite_dialog.dart';
 import 'package:flash_share_isolates/model/device.dart';
 import 'package:flash_share_isolates/rust/api/http.dart';
 import 'package:flash_share_isolates/rust/api/model.dart' as rust;
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/mockito.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 

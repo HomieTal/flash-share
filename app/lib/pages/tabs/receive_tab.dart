@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/state/server/server_state.dart';
 import 'package:flash_share_app/pages/home_page.dart';
@@ -17,6 +16,7 @@ import 'package:flash_share_app/widget/flash_share_logo.dart';
 import 'package:flash_share_app/widget/responsive_list_view.dart';
 import 'package:flash_share_app/widget/rotating_widget.dart';
 import 'package:flash_share_isolates/util/sleep.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';

@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/widget/responsive_builder.dart';
+import 'package:flutter/material.dart';
 
 class BigButton extends StatelessWidget {
   static const double desktopWidth = 100.0;

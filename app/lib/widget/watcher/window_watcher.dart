@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+
 import 'package:flash_share_app/provider/animation_provider.dart';
 import 'package:flash_share_app/provider/settings_provider.dart';
 import 'package:flash_share_app/provider/window_dimensions_provider.dart';
 import 'package:flash_share_app/util/native/exit_helper.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_app/util/native/tray_helper.dart';
+import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:window_manager/window_manager.dart';

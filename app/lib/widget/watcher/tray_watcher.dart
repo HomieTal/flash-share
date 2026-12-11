@@ -1,8 +1,8 @@
 import 'package:collection/collection.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/util/native/exit_helper.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_app/util/native/tray_helper.dart';
+import 'package:flutter/material.dart';
 import 'package:tray_manager/tray_manager.dart';
 
 class TrayWatcher extends StatefulWidget {

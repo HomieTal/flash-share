@@ -1,9 +1,9 @@
 import 'package:dart_mappable/dart_mappable.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/model/persistence/color_mode.dart';
 import 'package:flash_share_app/model/state/server/server_state.dart';
 import 'package:flash_share_app/model/state/settings_state.dart';
 import 'package:flash_share_isolates/model/device_info_result.dart';
+import 'package:flutter/material.dart';
 
 part 'settings_tab_vm.mapper.dart';
 

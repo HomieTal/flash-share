@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/model/persistence/color_mode.dart';
 import 'package:flash_share_app/pages/language_page.dart';
@@ -16,6 +15,7 @@ import 'package:flash_share_app/widget/dialogs/custom_color_dialog.dart';
 import 'package:flash_share_isolates/isolate.dart';
 import 'package:flash_share_isolates/model/device_info_result.dart';
 import 'package:flash_share_isolates/util/sleep.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 

@@ -12,7 +12,7 @@
 #endif
 
 #define MyAppName "Flash Share"
-#define MyAppVersion "1.19.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Echo-devs"
 #define MyAppURL "https://flashshare.org"
 #define MyAppExeName "flash_share_app.exe"

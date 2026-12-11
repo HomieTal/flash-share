@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/provider/security_provider.dart';
 import 'package:flash_share_app/widget/debug_entry.dart';
 import 'package:flash_share_app/widget/responsive_list_view.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 class SecurityDebugPage extends StatelessWidget {

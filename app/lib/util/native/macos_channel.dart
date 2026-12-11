@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/util/native/taskbar_helper.dart';
 import 'package:flash_share_app/util/native/tray_helper.dart';
+import 'package:flutter/services.dart';
 
 const _methodChannel = MethodChannel('main-delegate-channel');
 

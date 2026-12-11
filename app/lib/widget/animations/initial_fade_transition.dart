@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/provider/settings_provider.dart';
 import 'package:flash_share_isolates/util/sleep.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 class InitialFadeTransition extends StatefulWidget {

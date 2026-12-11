@@ -1,5 +1,4 @@
 import 'package:collection/collection.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/color_mode.dart';
 import 'package:flash_share_app/model/persistence/quick_save_mode.dart';
@@ -10,6 +9,7 @@ import 'package:flash_share_app/provider/window_dimensions_provider.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
 import 'package:flash_share_isolates/isolate.dart';
 import 'package:flash_share_isolates/model/device.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:window_manager/window_manager.dart';
 

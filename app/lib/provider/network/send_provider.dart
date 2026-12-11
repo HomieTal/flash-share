@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+
 import 'package:flash_share_app/model/cross_file.dart';
 import 'package:flash_share_app/model/send_mode.dart';
 import 'package:flash_share_app/model/state/send/send_session_state.dart';
@@ -28,6 +28,7 @@ import 'package:flash_share_isolates/util/file_hash.dart';
 import 'package:flash_share_isolates/util/rust.dart';
 import 'package:flash_share_isolates/util/sleep.dart';
 import 'package:flash_share_isolates/util/transfer_notification.dart';
+import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';

@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/gen/assets.gen.dart';
+import 'package:flutter/material.dart';
 
 class FlashShareLogo extends StatelessWidget {
   final bool withText;

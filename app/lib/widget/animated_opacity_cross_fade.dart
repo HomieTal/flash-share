@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_isolates/util/sleep.dart';
+import 'package:flutter/material.dart';
 
 /// The same as AnimatedCrossFade but with an opacity animation
 class AnimatedOpacityCrossFade extends StatefulWidget {

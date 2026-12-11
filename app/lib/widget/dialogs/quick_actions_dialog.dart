@@ -1,17 +1,16 @@
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/provider/selection/selected_receiving_files_provider.dart';
 import 'package:flash_share_app/widget/labeled_checkbox.dart';
 import 'package:flash_share_isolates/rust/api/filename.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 import 'package:uuid/uuid.dart';
 
 enum _QuickAction {
   counter,
-  random
-  ;
+  random;
 
   String get label {
     switch (this) {

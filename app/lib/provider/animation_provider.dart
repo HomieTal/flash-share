@@ -1,6 +1,6 @@
-import 'package:flutter/scheduler.dart';
 import 'package:flash_share_app/provider/settings_provider.dart';
 import 'package:flash_share_app/util/native/platform_check.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 

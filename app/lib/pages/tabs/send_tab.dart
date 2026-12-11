@@ -1,5 +1,4 @@
 import 'package:collection/collection.dart';
-import 'package:flutter/material.dart';
 import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/send_mode.dart';
@@ -32,6 +31,7 @@ import 'package:flash_share_app/widget/rotating_widget.dart';
 import 'package:flash_share_isolates/model/device.dart';
 import 'package:flash_share_isolates/model/session_status.dart';
 import 'package:flash_share_isolates/util/file_size_helper.dart';
+import 'package:flutter/material.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
 
