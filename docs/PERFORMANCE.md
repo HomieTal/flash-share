@@ -106,16 +106,33 @@ What the numbers say:
 ## Device-to-device (real network)
 
 Measured over Wi-Fi between a phone (moto g34) and this machine on the
-same LAN, using the app's own 1 GB test transfer:
+same LAN. The raw reference is an HTTP fetch of the very same file from
+this machine to the phone, i.e. the same direction as the transfer, and
+it was taken immediately before and after each run so the link conditions
+of that window are known.
 
-* Raw socket ceiling on this link: **≈ 6.5 MB/s / 5.4 MB/s**.
-* App end-to-end, 1 GB file: **2 m 43 s (≈ 6 MB/s)** — at the raw ceiling
-  of the link, i.e. Wi-Fi-bound, not engine-bound. The receiver's
-  whole-file verification is included in that time.
+* **Previous build (whole-file path), 1 GB file: 2 m 43 s (≈ 6 MB/s)**
+  against a raw ceiling of **≈ 6.5 / 5.4 MB/s** — ≈ 92 % of the raw link.
+* **Current build (chunk engine), CLI → app, 1 GiB file: 12 m 47 s
+  (1.40 MB/s)** — MD5-identical on both ends, zero chunk retries, and the
+  destination appeared in `Download/` only at the end of the run already
+  at full size (staged during the transfer, published after the final
+  whole-file verification). Bracketing raw fetches: **2.10 and 2.24
+  MB/s**, so the run sat at **62–67 % of the raw link**.
+* **Current build, 100 MiB file: 3 m 6 s (0.56 MB/s)**, bracketed by raw
+  fetches of 0.63 and 0.77 MB/s seven minutes before and one minute
+  after — **73–89 % of the raw link** in that window.
 
-These are link-bound numbers: on this Wi-Fi the radio, not the engine, is
-the bottleneck — the loopback figures above show what the software path
-can do when the network is out of the way.
+Absolute times are not comparable between sessions: on this 2.4 GHz link
+the raw ceiling moved between **0.34 and 3.3 MB/s within a single
+evening** (RSSI −53…−73 dBm, 26–180 Mbps link rate), a spread wider than
+the difference being measured, and a before/after bracket samples the link
+around a run rather than during it. The comparable figure is therefore
+the fraction of the raw ceiling reached inside one bracketed window:
+**62–89 % for the chunk-engine build against ≈ 92 % for the previous
+build**, i.e. both are Wi-Fi-bound rather than engine-bound, with the
+remaining spread inside this link's own variance. The loopback figures
+above show what the software path does when the radio is out of the way.
 
 ## Known limitations of the current measurements
 
@@ -126,3 +143,8 @@ can do when the network is out of the way.
 * The classic whole-file path (used when the receiver does not offer the
   chunk engine) has no separate benchmark; it is the simpler path and is
   covered by the functional suite in `tests/v2_server.rs`.
+* Device-to-device runs need the receiving app in the foreground:
+  Android freezes a backgrounded app, its receive server stops answering,
+  and the run then fails during discovery or the prepare-upload request
+  instead of running slowly. Runs in which another application took focus
+  mid-transfer were discarded rather than counted.
