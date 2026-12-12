@@ -2,7 +2,6 @@ import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/model/persistence/color_mode.dart';
 import 'package:flash_share_app/pages/about/about_page.dart';
-import 'package:flash_share_app/pages/donation/donation_page.dart';
 import 'package:flash_share_app/pages/settings/network_interfaces_page.dart';
 import 'package:flash_share_app/pages/tabs/settings_tab_controller.dart';
 import 'package:flash_share_app/provider/network/server/server_provider.dart';
@@ -543,23 +542,6 @@ class SettingsTab extends StatelessWidget {
                   buttonLabel: t.general.open,
                   onTap: () async {
                     await context.push(() => const AboutPage());
-                  },
-                ),
-                _ButtonEntry(
-                  label: t.settingsTab.other.support,
-                  buttonLabel: t.settingsTab.other.donate,
-                  onTap: () async {
-                    await context.push(() => const DonationPage());
-                  },
-                ),
-                _ButtonEntry(
-                  label: t.settingsTab.other.privacyPolicy,
-                  buttonLabel: t.general.open,
-                  onTap: () async {
-                    await launchUrl(
-                      Uri.parse('https://flashshare.org//privacy'),
-                      mode: LaunchMode.externalApplication,
-                    );
                   },
                 ),
                 if (checkPlatform([TargetPlatform.iOS, TargetPlatform.macOS]))
