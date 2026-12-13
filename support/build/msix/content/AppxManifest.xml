@@ -21,7 +21,7 @@
         xmlns:com2="http://schemas.microsoft.com/appx/manifest/com/windows10/2" 
         xmlns:com3="http://schemas.microsoft.com/appx/manifest/com/windows10/3" 
         IgnorableNamespaces="uap3 desktop">
-  <Identity Name="FlashShare.App" Version="1.0.0.0"
+  <Identity Name="FlashShare.App" Version="1.3.0.0"
             Publisher="CN=Echo-devs, O=Echo-devs, L=Berlin, C=DE" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Flash Share MSIX Helper</DisplayName>

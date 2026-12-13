@@ -11,7 +11,7 @@ AppDir:
     id: org.flashshare.flash_share_app
     name: Flash Share
     icon: flash_share
-    version: 1.0.0
+    version: 1.3.0
     exec: flash_share_app
     exec_args: $@
   apt:
