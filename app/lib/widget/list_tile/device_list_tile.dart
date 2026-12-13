@@ -30,16 +30,16 @@ class DeviceListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final badgeColor = Color.lerp(Theme.of(context).colorScheme.secondaryContainer, Colors.white, 0.3)!;
+    final badgeColor = Color.lerp(Theme.of(context).colorScheme.secondaryContainer, Theme.of(context).colorScheme.surface, 0.3)!;
     return CustomListTile(
       icon: Icon(device.deviceType.icon, size: 46),
       title: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(nameOverride ?? device.alias, style: const TextStyle(fontSize: 20)),
+          Text(nameOverride ?? device.alias, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
           if (isFavorite) ...[
             const SizedBox(width: 5),
-            Icon(Icons.check_circle, size: 16),
+            Icon(Icons.check_circle, size: 16, color: Theme.of(context).colorScheme.primary),
           ],
         ],
       ),
@@ -54,7 +54,7 @@ class DeviceListTile extends StatelessWidget {
         spacing: 10,
         children: [
           if (info != null)
-            Text(info!, style: const TextStyle(color: Colors.grey))
+            Text(info!, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant))
           else if (progress != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),

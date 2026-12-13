@@ -46,7 +46,11 @@ class SettingsTab extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(left: 8),
-              child: Text(t.settingsTab.title, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
+              child: Text(
+                t.settingsTab.title,
+                style: Theme.of(context).textTheme.headlineSmall,
+                textAlign: TextAlign.center,
+              ),
             ),
             const SizedBox(height: 30),
             _SettingsSection(
@@ -514,7 +518,7 @@ class SettingsTab extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 15),
                     child: Text(
                       t.settingsTab.network.portWarning(defaultPort: defaultPort),
-                      style: const TextStyle(color: Colors.grey),
+                      style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                     ),
                   ),
                 ),
@@ -527,7 +531,7 @@ class SettingsTab extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 15),
                     child: Text(
                       t.settingsTab.network.multicastGroupWarning(defaultMulticast: defaultMulticastGroup),
-                      style: const TextStyle(color: Colors.grey),
+                      style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                     ),
                   ),
                 ),
@@ -573,7 +577,7 @@ class SettingsTab extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 20),
-            const FlashShareLogo(withText: true),
+            const FlashShareLogo(withText: true, size: 140),
             const SizedBox(height: 5),
             ref
                 .watch(versionProvider)
@@ -730,6 +734,7 @@ class _SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Padding(
       padding: padding,
       child: Card(
@@ -738,7 +743,14 @@ class _SettingsSection extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                title,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: colorScheme.primary,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                ),
+              ),
               const SizedBox(height: 10),
               ...children,
             ],

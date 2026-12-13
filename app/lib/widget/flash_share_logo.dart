@@ -4,7 +4,14 @@ import 'package:flutter/material.dart';
 class FlashShareLogo extends StatelessWidget {
   final bool withText;
 
-  const FlashShareLogo({required this.withText});
+  /// Logical size of the logo image (width and height).
+  final double size;
+
+  const FlashShareLogo({
+    required this.withText,
+    this.size = 200,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -14,8 +21,8 @@ class FlashShareLogo extends StatelessWidget {
         BlendMode.srcATop,
       ),
       child: Assets.img.logo512.image(
-        width: 200,
-        height: 200,
+        width: size,
+        height: size,
       ),
     );
 
@@ -23,9 +30,9 @@ class FlashShareLogo extends StatelessWidget {
       return Column(
         children: [
           logo,
-          const Text(
+          Text(
             'Flash Share',
-            style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold),
+            style: Theme.of(context).textTheme.displaySmall,
             textAlign: TextAlign.center,
           ),
         ],

@@ -59,7 +59,11 @@ class SendTab extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding),
                 child: Text(
                   t.sendTab.selection.title,
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.1,
+                  ),
                 ),
               ),
               ResponsiveWrapView(
@@ -93,7 +97,11 @@ class SendTab extends StatelessWidget {
                         children: [
                           Text(
                             t.sendTab.selection.title,
-                            style: Theme.of(context).textTheme.titleMedium,
+                            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.1,
+                            ),
                           ),
                           const Spacer(),
                           CustomIconButton(
@@ -173,7 +181,14 @@ class SendTab extends StatelessWidget {
                 Flexible(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Text(t.sendTab.nearbyDevices, style: Theme.of(context).textTheme.titleMedium),
+                    child: Text(
+                      t.sendTab.nearbyDevices,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.1,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -251,13 +266,13 @@ class SendTab extends StatelessWidget {
                     children: [
                       Text(
                         t.sendTab.help,
-                        style: const TextStyle(color: Colors.grey),
+                        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                         textAlign: TextAlign.center,
                       ),
                       if (checkPlatformCanReceiveShareIntent())
                         Text(
                           t.sendTab.shareIntentInfo,
-                          style: const TextStyle(color: Colors.grey),
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                           textAlign: TextAlign.center,
                         ),
                     ],
@@ -297,7 +312,7 @@ class _CircularPopupButton<T> extends StatelessWidget {
         type: MaterialType.transparency,
         child: DividerTheme(
           data: DividerThemeData(
-            color: Theme.of(context).brightness == Brightness.light ? Colors.teal.shade100 : Colors.grey.shade700,
+            color: Theme.of(context).colorScheme.outlineVariant,
           ),
           child: PopupMenuButton(
             offset: const Offset(0, 40),

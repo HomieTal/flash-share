@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flash_share_app/config/init.dart';
-import 'package:flash_share_app/config/theme.dart';
 import 'package:flash_share_app/gen/strings.g.dart';
 import 'package:flash_share_app/pages/home_page_controller.dart';
 import 'package:flash_share_app/pages/tabs/receive_tab.dart';
@@ -70,6 +69,8 @@ class _HomePageState extends State<HomePage> with Refena {
   Widget build(BuildContext context) {
     Translations.of(context); // rebuild on locale change
     final vm = context.watch(homePageControllerProvider);
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
 
     return DropTarget(
       onDragEntered: (_) {
@@ -113,17 +114,34 @@ class _HomePageState extends State<HomePage> with Refena {
                     selectedIndex: vm.currentTab.index,
                     onDestinationSelected: (index) => vm.changeTab(HomeTab.values[index]),
                     extended: sizingInformation.isDesktop,
-                    backgroundColor: Theme.of(context).cardColorWithElevation,
+                    backgroundColor: colorScheme.surfaceContainer,
                     leading: sizingInformation.isDesktop
-                        ? const Column(
+                        ? Column(
                             children: [
-                              SizedBox(height: 20),
+                              const SizedBox(height: 24),
                               Text(
-                                'Flash Share',
-                                style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
+                                'FLASH',
+                                style: TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 6,
+                                  height: 1,
+                                  color: colorScheme.primary,
+                                ),
                                 textAlign: TextAlign.center,
                               ),
-                              SizedBox(height: 20),
+                              Text(
+                                'SHARE',
+                                style: TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 6,
+                                  height: 1.1,
+                                  color: colorScheme.onSurface,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 24),
                             ],
                           )
                         : null,
@@ -152,14 +170,29 @@ class _HomePageState extends State<HomePage> with Refena {
                           Container(
                             width: double.infinity,
                             decoration: BoxDecoration(
-                              color: Theme.of(context).scaffoldBackgroundColor,
+                              color: colorScheme.surface.withValues(alpha: 0.96),
                             ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                const Icon(Icons.file_download, size: 128),
-                                const SizedBox(height: 30),
-                                Text(t.sendTab.placeItems, style: Theme.of(context).textTheme.titleLarge),
+                                Container(
+                                  padding: const EdgeInsets.all(28),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: colorScheme.primaryContainer,
+                                  ),
+                                  child: Icon(
+                                    Icons.file_download,
+                                    size: 64,
+                                    color: colorScheme.onPrimaryContainer,
+                                  ),
+                                ),
+                                const SizedBox(height: 28),
+                                Text(
+                                  t.sendTab.placeItems,
+                                  style: theme.textTheme.headlineSmall,
+                                  textAlign: TextAlign.center,
+                                ),
                               ],
                             ),
                           ),

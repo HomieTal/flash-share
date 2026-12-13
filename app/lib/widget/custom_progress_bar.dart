@@ -5,16 +5,18 @@ class CustomProgressBar extends StatelessWidget {
   final double borderRadius;
   final Color? color;
 
-  const CustomProgressBar({required this.progress, this.borderRadius = 10, this.color});
+  const CustomProgressBar({required this.progress, this.borderRadius = 999, this.color});
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
       child: LinearProgressIndicator(
         value: progress,
-        color: color ?? Theme.of(context).colorScheme.primary,
-        minHeight: 10,
+        color: color ?? colorScheme.primary,
+        backgroundColor: colorScheme.surfaceContainerHighest,
+        minHeight: 8,
       ),
     );
   }

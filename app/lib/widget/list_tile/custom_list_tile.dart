@@ -14,21 +14,24 @@ class CustomListTile extends StatelessWidget {
     required this.title,
     required this.subTitle,
     this.trailing,
-    this.padding = const EdgeInsets.all(15),
+    this.padding = const EdgeInsets.all(16),
     this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    const radius = BorderRadius.all(Radius.circular(16));
     return Card(
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: radius,
+        side: BorderSide(color: colorScheme.outlineVariant),
       ),
-      color: Theme.of(context).colorScheme.secondaryContainerIfDark,
+      color: colorScheme.secondaryContainerIfDark ?? colorScheme.surfaceContainer,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: radius,
         child: Padding(
           padding: padding,
           child: Row(

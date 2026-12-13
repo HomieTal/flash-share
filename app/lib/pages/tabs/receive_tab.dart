@@ -56,6 +56,9 @@ class _ReceiveTabState extends State<ReceiveTab> {
     final alias = context.watch(settingsProvider.select((s) => s.alias));
     final serverState = context.watch(serverProvider);
     final localIps = context.watch(localIpProvider.select((s) => s.localIps));
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final online = serverState != null;
 
     return Stack(
       children: [
@@ -71,6 +74,8 @@ class _ReceiveTabState extends State<ReceiveTab> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
+                        // Beacon: the logo sits in a ring that lights up while
+                        // this device is discoverable.
                         InitialFadeTransition(
                           duration: const Duration(milliseconds: 300),
                           delay: const Duration(milliseconds: 200),
@@ -78,38 +83,89 @@ class _ReceiveTabState extends State<ReceiveTab> {
                             builder: (context, ref) {
                               final animations = ref.watch(animationProvider);
                               final activeTab = ref.watch(homePageControllerProvider.select((state) => state.currentTab));
-                              return RotatingWidget(
-                                duration: const Duration(seconds: 15),
-                                spinning: serverState != null && animations && activeTab == HomeTab.receive,
-                                child: const FlashShareLogo(withText: false),
+                              return Container(
+                                padding: const EdgeInsets.all(20),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: colorScheme.surfaceContainerHigh,
+                                  border: Border.all(
+                                    color: online ? colorScheme.primary.withValues(alpha: 0.55) : colorScheme.outlineVariant,
+                                    width: 2,
+                                  ),
+                                  boxShadow: online
+                                      ? [
+                                          BoxShadow(
+                                            color: colorScheme.primary.withValues(alpha: 0.22),
+                                            blurRadius: 48,
+                                            spreadRadius: 4,
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                                child: RotatingWidget(
+                                  duration: const Duration(seconds: 15),
+                                  spinning: online && animations && activeTab == HomeTab.receive,
+                                  child: const FlashShareLogo(withText: false, size: 120),
+                                ),
                               );
                             },
                           ),
                         ),
+                        const SizedBox(height: 24),
                         FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: Text(serverState?.alias ?? alias, style: const TextStyle(fontSize: 48)),
+                          child: Text(
+                            serverState?.alias ?? alias,
+                            style: theme.textTheme.displayMedium,
+                          ),
                         ),
+                        const SizedBox(height: 14),
                         InitialFadeTransition(
                           duration: const Duration(milliseconds: 300),
                           delay: const Duration(milliseconds: 500),
-                          child: Text(
-                            serverState == null ? t.general.offline : localIps.map((ip) => '#${ip.visualId}').toSet().join(' '),
-                            style: const TextStyle(fontSize: 24),
-                            textAlign: TextAlign.center,
-                          ),
+                          child: _StatusPill(online: online),
                         ),
+                        if (online && localIps.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          InitialFadeTransition(
+                            duration: const Duration(milliseconds: 300),
+                            delay: const Duration(milliseconds: 650),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                ...localIps.map(
+                                  (ip) => Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: colorScheme.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: colorScheme.outlineVariant),
+                                    ),
+                                    child: Text(
+                                      '#${ip.visualId}',
+                                      style: theme.textTheme.labelMedium?.copyWith(
+                                        color: colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Center(
-                      child: OutlinedButton.icon(
+                      child: FilledButton.icon(
                         onPressed: () async {
                           await context.global.dispatchAsync(NavigateAction.push(const WebSharePage()));
                         },
-                        icon: Icon(Icons.language),
+                        icon: const Icon(Icons.language),
                         label: Text(t.receiveTab.link),
                       ),
                     ),
@@ -131,6 +187,57 @@ class _ReceiveTabState extends State<ReceiveTab> {
           toggleAdvanced: _toggleAdvanced,
         ),
       ],
+    );
+  }
+}
+
+/// Online/offline pill with a glowing dot while the server is running.
+class _StatusPill extends StatelessWidget {
+  final bool online;
+
+  const _StatusPill({required this.online});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        color: online ? colorScheme.primaryContainer : colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: online ? colorScheme.primary : colorScheme.outlineVariant,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: online ? colorScheme.primary : colorScheme.outline,
+              boxShadow: online
+                  ? [
+                      BoxShadow(
+                        color: colorScheme.primary.withValues(alpha: 0.7),
+                        blurRadius: 6,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            online ? t.general.online : t.general.offline,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: online ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
